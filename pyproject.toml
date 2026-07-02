@@ -1,0 +1,54 @@
+[project]
+name = "comptail"
+version = "0.1.0"
+description = "Compositional reasoning failures on long-tail knowledge: measuring the bridge-entity compositional penalty in multi-hop QA against literal pretraining frequency."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "requests>=2.31",       # infini-gram hosted API client
+    "pandas>=2.2",          # frequency / penalty tables
+    "pyarrow>=15",          # parquet cache + table io
+    "scipy>=1.11",          # Spearman correlations
+    "statsmodels>=0.14",    # regressions (penalty ~ f(bridge) | assoc)
+    "matplotlib>=3.8",      # figures
+    "tqdm>=4.66",
+    "datasets>=2.19",       # load 2WikiMultihopQA + MuSiQue from the HF Hub
+    "torch>=2.2",           # model runtime backend
+    "transformers>=4.40",   # HF backend + tokenizers
+    "vllm>=0.5",            # throughput + token logprobs for the calibration diagnostic
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "mypy>=1.10",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/comptail"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.10"
+packages = ["comptail"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "network: test requires network access (HF Hub / infini-gram API)",
+    "model: test requires a downloaded model + eval extras",
+]

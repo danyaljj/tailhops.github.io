@@ -216,3 +216,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- comptail generated artifacts ---
+/data/cache/
+/data/*.parquet
+/data/*.csv
+/figures/*.png
+
+# Claude Artifacts
+.claude/
+CLAUDE.md
+docs/
