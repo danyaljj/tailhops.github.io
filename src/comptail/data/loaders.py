@@ -11,6 +11,7 @@ without `datasets` installed; the dependency is only touched inside the loaders.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 
 from comptail.data.schema import Entity, TwoHopItem
@@ -19,6 +20,16 @@ from comptail.data.schema import Entity, TwoHopItem
 _2WIKI_HF = "xanhho/2WikiMultihopQA"
 _MUSIQUE_HF = "dgslibisey/MuSiQue"
 
+# 2Wiki ships a loading *script* (unsupported since datasets 5.0), but the repo
+# also hosts the raw parquet files — load those directly with the parquet builder.
+# The logical split maps to a file; the parquet builder always names it "train".
+_2WIKI_SPLIT_FILE = {
+    "validation": "dev.parquet",
+    "dev": "dev.parquet",
+    "test": "test.parquet",
+    "train": "train.parquet",
+}
+
 
 def _require_datasets():
     try:
@@ -26,7 +37,7 @@ def _require_datasets():
     except ImportError as e:  # pragma: no cover - environment guard
         raise ImportError(
             "The `datasets` package is required to load benchmarks. "
-            "Install core deps: `uv sync` (or `pip install datasets`)."
+            "Install core deps into the conda env: `uv pip install -e '.[dev]'`."
         ) from e
     return load_dataset
 
@@ -40,7 +51,10 @@ def load_2wiki(split: str = "validation", limit: int | None = None) -> list[TwoH
     bridge, answer and templates single-hop sub-questions from the relations.
     """
     load_dataset = _require_datasets()
-    ds = load_dataset(_2WIKI_HF, split=split)
+    fname = _2WIKI_SPLIT_FILE.get(split, f"{split}.parquet")
+    ds = load_dataset(
+        "parquet", data_files=f"hf://datasets/{_2WIKI_HF}/{fname}", split="train"
+    )
     items: list[TwoHopItem] = []
     for i, row in enumerate(ds):
         if limit is not None and len(items) >= limit:
@@ -91,7 +105,14 @@ def _map_2wiki_row(row: dict, index: int) -> TwoHopItem | None:
     rtype = row.get("type")
     if rtype not in {"bridge", "inference", "compositional"}:
         return None
+    # In the parquet files `evidences` is a JSON-encoded string of
+    # [subject, relation, object] triples (the loading script used to parse it).
     evidences = row.get("evidences") or []
+    if isinstance(evidences, str):
+        try:
+            evidences = json.loads(evidences)
+        except (ValueError, TypeError):
+            return None
     if len(evidences) < 2:
         return None
     # hop A: (head, rel_a, bridge); hop B: (bridge, rel_b, answer). The second
@@ -130,10 +151,14 @@ def _map_musique_row(row: dict, index: int) -> TwoHopItem | None:
 
 
 def _head_from_musique(hop_a: dict) -> str:
-    """Best-effort head extraction from MuSiQue hop-A question text.
+    """Head entity from a MuSiQue hop-A decomposition.
 
-    MuSiQue hop-A questions name the head entity in-line. A precise extractor can
-    be added later; for scaffold purposes the raw question stands in as the head
-    surface handle and is refined during alias expansion.
+    MuSiQue decompositions are formatted `"<head entity> >> <relation>"`
+    (e.g. "Philippe, Duke of Orléans >> father"), so the head is the span before
+    the `>>` separator. Falls back to the stripped question text if a hop is
+    phrased in natural language without the separator.
     """
-    return hop_a.get("question", "").strip("?")
+    q = hop_a.get("question", "")
+    if ">>" in q:
+        return q.split(">>", 1)[0].strip()
+    return q.strip().strip("?").strip()
