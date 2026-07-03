@@ -28,6 +28,21 @@ INFINIGRAM_API_URL = os.environ.get(
 )
 INFINIGRAM_INDEX = os.environ.get("COMPTAIL_INFINIGRAM_INDEX", "v4_dolma-v1_7_llama")
 INFINIGRAM_TIMEOUT_S = float(os.environ.get("COMPTAIL_INFINIGRAM_TIMEOUT", "30"))
+# The hosted API has no key/account tier; a generic `python-requests` UA can be
+# 403-blocked outright (same as Wikimedia below), so send a descriptive contact
+# string. Override to identify your own runs.
+INFINIGRAM_USER_AGENT = os.environ.get(
+    "COMPTAIL_INFINIGRAM_USER_AGENT",
+    "comptail/0.1 (research; https://github.com/comptail; mattebrownrigg@gmail.com)",
+)
+# Client-side pace: minimum seconds between requests. The hosted API has a
+# sustained-rate cap — a long build 403s after a few hundred quick calls, and
+# reactive backoff can't ride out a *sustained* cap (it just exhausts retries).
+# Pacing requests keeps a full build under the cap; reruns are cache-served so it
+# only costs on the first pass. Set 0 to disable (e.g. when self-hosting).
+INFINIGRAM_MIN_INTERVAL_S = float(
+    os.environ.get("COMPTAIL_INFINIGRAM_MIN_INTERVAL", "0.5")
+)
 
 # --- models ------------------------------------------------------------------
 # OLMo *base* (not instruct) — corpus-matched to Dolma so frequency is literal.
@@ -36,3 +51,23 @@ DEFAULT_MODEL = os.environ.get("COMPTAIL_MODEL", "allenai/OLMo-2-1124-7B")
 # --- co-occurrence window for association ------------------------------------
 # Token window used when asking infini-gram how often two entities co-occur.
 COOCCURRENCE_WINDOW = int(os.environ.get("COMPTAIL_COOC_WINDOW", "50"))
+
+# --- alias expansion (English Wikipedia) -------------------------------------
+# Aliases feed the surface-form OR-expansion in infini-gram counts, so an
+# entity's frequency reflects every way it is written — under-counting the tail
+# here would bias the rareness axis. Responses are cached on disk.
+#
+# Source is English-Wikipedia *redirects* (every way editors write the entity),
+# which resolve the canonical page, carry the Wikidata QID via pageprops, and are
+# a richer surface-form set than Wikidata's alias field for frequency counting.
+WIKIPEDIA_API_URL = os.environ.get(
+    "COMPTAIL_WIKIPEDIA_URL", "https://en.wikipedia.org/w/api.php"
+)
+WIKIPEDIA_TIMEOUT_S = float(os.environ.get("COMPTAIL_WIKIPEDIA_TIMEOUT", "30"))
+# Wikimedia APIs 403 a generic UA; a descriptive contact string is required.
+WIKIPEDIA_USER_AGENT = os.environ.get(
+    "COMPTAIL_USER_AGENT",
+    "comptail/0.1 (research; https://github.com/comptail; mattebrownrigg@gmail.com)",
+)
+# Cap aliases kept per entity so OR-queries don't explode on high-alias entities.
+ALIAS_MAX = int(os.environ.get("COMPTAIL_ALIAS_MAX", "25"))
