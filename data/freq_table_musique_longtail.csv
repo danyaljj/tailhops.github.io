@@ -1,0 +1,207 @@
+item_id,dataset,reasoning_type,head,bridge,answer,f_head,f_bridge,f_answer,min_path_freq,cooc_head_bridge,cooc_bridge_answer
+musique-2hop__460946_294723,musique,2hop,Green,Steve Hillage,Miquette Giraudy,108029839,39856,1647,1647,0,1346
+musique-2hop__697790_864352,musique,2hop,Caroline LeRoy,Daniel Webster,Fletcher Webster,108,147117,855,108,29,299
+musique-2hop__299142_347613,musique,2hop,Sigrid Eskilsdotter,Christina Gyllenstierna,Svante Stensson Sture,36,285,58,36,8,9
+musique-2hop__569582_304416,musique,2hop,Almost Made Ya,Ali & Gipp,Derrty Entertainment,93,597,802,93,11,8
+musique-2hop__403712_793210,musique,2hop,"Edward Baring, 1st Baron Revelstoke",Henry Baring,"Sir Francis Baring, 1st Baronet",229,492,1565,229,7,16
+musique-2hop__726717_610238,musique,2hop,National Cycle Route 57,National Cycle Network,national cycling route network,45,49813,89,45,2,14
+musique-2hop__499577_617190,musique,2hop,Peter Andreas Heiberg,Johan Ludvig Heiberg,Johanne Luise Heiberg,339,853,333,333,23,37
+musique-2hop__693444_220151,musique,2hop,Young Man Luther,Erik Erikson,Joan Erikson,1257,67414,1450,1257,282,347
+musique-2hop__29368_29376,musique,2hop,Who founded Australia's liberal party,Robert Menzies,Lyons' death in 1939,4,65059,65,4,1,62
+musique-2hop__21075_5028,musique,2hop,What country is Burma to credit for its academic system,United Kingdom's,"£23,755",4,200422,143,4,0,0
+musique-2hop__477492_240386,musique,2hop,Metalworks Studios,Gil Moore,TML Entertainment,1626,2490,518,518,93,13
+musique-2hop__199513_13732,musique,2hop,São José dos Campos,Joseph,12–14 years old,32593,38786343,817,817,0,0
+musique-2hop__478978_124498,musique,2hop,Je dis aime,Matthieu Chedid,Louis Chedid,34,9172,675,34,6,47
+musique-2hop__543853_124498,musique,2hop,Labo M,Matthieu Chedid,Louis Chedid,444,9172,675,444,19,47
+musique-2hop__335899_124498,musique,2hop,Qui de nous deux,Matthieu Chedid,Louis Chedid,83,9172,675,83,5,47
+musique-2hop__668407_683671,musique,2hop,Empress Wang,Yang Pu,Yang Xingmi,2712,1843,690,690,0,20
+musique-2hop__706637_93362,musique,2hop,Kajol,Ajay Devgan,Yeh Raaste Hain Pyaar Ke,239216,639844,540,540,8959,71
+musique-2hop__780652_93362,musique,2hop,Anil Devgan,Ajay Devgan,Yeh Raaste Hain Pyaar Ke,1336,639844,540,540,256,71
+musique-2hop__771727_93362,musique,2hop,U Me Aur Hum,Ajay Devgan,Yeh Raaste Hain Pyaar Ke,15909,639844,540,540,296,71
+musique-2hop__822965_165304,musique,2hop,Love in Pawn,Bernard Braden,Kim Braden,51,1155,359,51,7,10
+musique-2hop__488811_30113,musique,2hop,Erich Zakowski,East Prussia,names were replaced by new Russian names,179,152313,47,47,2,0
+musique-2hop__488811_30110,musique,2hop,Erich Zakowski,East Prussia,expelled by the Soviet Union,179,152313,116,116,2,9
+musique-2hop__847433_11402,musique,2hop,census county division,United States Census Bureau,17.037 square miles,737,3768230,38,38,0,0
+musique-2hop__208602_11402,musique,2hop,Topologically Integrated Geographic Encoding and Referencing,United States Census Bureau,17.037 square miles,283328,3768230,38,38,30,0
+musique-2hop__204146_850295,musique,2hop,Kapalkundala,Bankim Chandra Chattopadhyay,Sanjib Chandra,1389,20034,675,675,159,15
+musique-2hop__587048_621800,musique,2hop,Heinrich Gross,Senica,Senica District,825,14111,195,195,2,195
+musique-2hop__25344_88628,musique,2hop,Who starred in True Grit,John Wayne,U.S. Marshal Rooster Cogburn,8,907207,652,8,123,0
+musique-2hop__657913_88628,musique,2hop,Big Jim McLain,John Wayne,U.S. Marshal Rooster Cogburn,1134,907207,652,652,122,0
+musique-2hop__734057_88628,musique,2hop,Rooster Cogburn,John Wayne,U.S. Marshal Rooster Cogburn,24554,907207,652,652,618,0
+musique-2hop__30032_46621,musique,2hop,What transforms nuclear potential energy to other forms of energy,Sun,as early as the 3rd century BC,7,87938829,924,7,0,0
+musique-2hop__40697_46621,musique,2hop,What celestial object eluded efforts to measure oxygen,the Sun,as early as the 3rd century BC,7,103752717,924,7,0,0
+musique-2hop__25396_593388,musique,2hop,Who Issued the Tamworth manifesto,Robert Peel,"Sir Robert Peel, 1st Baronet",3,145600,83,3,0,125
+musique-2hop__25396_212301,musique,2hop,Who Issued the Tamworth manifesto,Robert Peel,Arthur Peel,3,145600,656,3,0,33
+musique-2hop__37765_85990,musique,2hop,What political group has a disproportionately large number of Protestants,Republican Party,"anti-slavery activists, modernizers, ex Whigs and ex Free Soilers",5,4010327,0,0,0,0
+musique-2hop__30741_85990,musique,2hop,What party dominated until the mid-20th century,Republican Party,"anti-slavery activists, modernizers, ex Whigs and ex Free Soilers",3,4010327,0,0,0,0
+musique-2hop__68590_27619,musique,2hop,who controls the monetary policy of the eu,European Central Bank,Article 2 of the Statute of the ECB,5,1730461,88,5,0,0
+musique-2hop__27650_27619,musique,2hop,Who began to increase their coverage of weaker debts,The European Central Bank,Article 2 of the Statute of the ECB,6,1730461,88,6,0,0
+musique-2hop__598467_68489,musique,2hop,Night Rocker,David Hasselhoff,Snapper Foster,404,139997,880,404,122,118
+musique-2hop__230022_68489,musique,2hop,Michael Knight,David Hasselhoff,Snapper Foster,33111,139997,880,880,3897,118
+musique-2hop__736167_74735,musique,2hop,Cynthia Lennon,Julian Lennon,``Hey Jude '',12183,26600,0,0,1047,0
+musique-2hop__384238_74735,musique,2hop,Sean Lennon,Julian Lennon,``Hey Jude '',38519,26600,0,0,814,0
+musique-2hop__763380_74735,musique,2hop,Too Late for Goodbyes,Julian Lennon,``Hey Jude '',554,26600,0,0,232,0
+musique-2hop__789398_74735,musique,2hop,Valotte,Julian Lennon,``Hey Jude '',5107,26600,0,0,512,0
+musique-2hop__39954_65371,musique,2hop,Where is it estimated that a hunter spends fifty to one hundred times that of the average ecotourist,Tanzania,Modest Jonathan Mero,5,6184004,76,5,0,0
+musique-2hop__48784_70131,musique,2hop,the democratic government set up in germany in 1919 was called the,Weimar Republic,consisting largely of World War I veterans,4,415144,7,4,0,20
+musique-2hop__452580_70131,musique,2hop,Free State of Brunswick,Weimar Republic,consisting largely of World War I veterans,254,415144,7,7,184,20
+musique-2hop__464479_70131,musique,2hop,German Socialist Party,Weimar Republic,consisting largely of World War I veterans,1384,415144,7,7,45,20
+musique-2hop__552546_70131,musique,2hop,Free State of Mecklenburg-Schwerin,Weimar Republic,consisting largely of World War I veterans,97,415144,7,7,46,20
+musique-2hop__391873_88622,musique,2hop,MYSTIC (surveillance program),National Security Agency,ADM Michael S. Rogers,57850,6498997,32,32,0,48
+musique-2hop__315246_88622,musique,2hop,Simon,National Security Agency,ADM Michael S. Rogers,24438816,6498997,32,32,0,48
+musique-2hop__498061_88622,musique,2hop,ThinThread,National Security Agency,ADM Michael S. Rogers,4703,6498997,32,32,145,48
+musique-2hop__554145_88622,musique,2hop,NSA in popular culture,National Security Agency,ADM Michael S. Rogers,4,6498997,32,4,0,48
+musique-2hop__21991_43945,musique,2hop,Who wrote 'The Rights of Man',Thomas Paine,crystallized the rebellious demand for independence from Great Britain,10,253364,10,10,0,0
+musique-2hop__269766_43945,musique,2hop,The Age of Reason,Thomas Paine,crystallized the rebellious demand for independence from Great Britain,18599,253364,10,10,3328,0
+musique-2hop__170341_43945,musique,2hop,Rights of Man,Thomas Paine,crystallized the rebellious demand for independence from Great Britain,98084,253364,10,10,4224,0
+musique-2hop__69765_43945,musique,2hop,who wrote the publication common sense encouraging the colonists to revolt against great britain,Thomas Paine,crystallized the rebellious demand for independence from Great Britain,4,253364,10,4,0,0
+musique-2hop__47071_162399,musique,2hop,who launched the bardoli satyagraha on 4th february 1928,Vallabhbhai Patel,15 December 1950,5,259808,895,5,0,161
+musique-2hop__580231_162399,musique,2hop,Dahyabhai Patel,Vallabhbhai Patel,15 December 1950,621,259808,895,621,28,161
+musique-2hop__706038_14251,musique,2hop,Birds of a Feather,George Robey,"""Archibald, certainly not!""",55550,3499,22,22,11,14
+musique-2hop__821368_14251,musique,2hop,Doing His Bit,George Robey,"""Archibald, certainly not!""",157,3499,22,22,18,14
+musique-2hop__857585_14251,musique,2hop,Southern Roses,George Robey,"""Archibald, certainly not!""",169,3499,22,22,4,14
+musique-2hop__351045_47134,musique,2hop,RV Wecoma,Oregon State University,Benny Beaver,469,2404851,1287,469,0,90
+musique-2hop__347652_47134,musique,2hop,Memorial Union,Oregon State University,Benny Beaver,116107,2404851,1287,1287,1711,90
+musique-2hop__846844_47134,musique,2hop,Goss Stadium at Coleman Field,Oregon State University,Benny Beaver,9795,2404851,1287,1287,44,90
+musique-2hop__175168_110222,musique,2hop,The Painter's Studio,Gustave Courbet,10 June 1819,7545,165184,397,397,57,158
+musique-2hop__503085_110222,musique,2hop,Femme nue couchée,Gustave Courbet,10 June 1819,417,165184,397,397,17,158
+musique-2hop__293131_110222,musique,2hop,Woman with a Parrot,Gustave Courbet,10 June 1819,425,165184,397,397,90,158
+musique-2hop__13106_158105,musique,2hop,"Which Microsoft executive announced IPTV as ""soon"" in 2007",Bill Gates,ease of use and enhanced support for Plug and Play,3,2120164,17,3,0,82
+musique-2hop__417937_158105,musique,2hop,Business @ the Speed of Thought,Bill Gates,ease of use and enhanced support for Plug and Play,1570,2120164,17,17,654,82
+musique-2hop__646573_83769,musique,2hop,"Push, Nevada",Ben Affleck,Fred O'Bannion,1153,791395,134,134,0,15
+musique-2hop__169443_83769,musique,2hop,Good Will Hunting,Ben Affleck,Fred O'Bannion,285337,791395,134,134,16957,15
+musique-2hop__859431_18803,musique,2hop,MV Macoma,Shell,trying to find a potential buyer for all of its operations in Finland,27,9135062,467,27,0,0
+musique-2hop__359312_18803,musique,2hop,MV Miralda,Shell,trying to find a potential buyer for all of its operations in Finland,9,9135062,467,9,0,0
+musique-2hop__796221_18803,musique,2hop,MV Rapana,Shell,trying to find a potential buyer for all of its operations in Finland,20,9135062,467,20,0,0
+musique-2hop__242938_18803,musique,2hop,M. King Hubbert,Shell,trying to find a potential buyer for all of its operations in Finland,18596,9135062,467,467,0,0
+musique-2hop__695432_18803,musique,2hop,Brent field,Shell,trying to find a potential buyer for all of its operations in Finland,8038,9135062,467,467,733,0
+musique-2hop__540035_113442,musique,2hop,The Blind Girl,John Everett Millais,13 August 1896,1471,38941,294,294,117,70
+musique-2hop__794999_113442,musique,2hop,Christ in the House of His Parents,John Everett Millais,13 August 1896,1073,38941,294,294,237,70
+musique-2hop__818692_113442,musique,2hop,Autumn Leaves,John Everett Millais,13 August 1896,80416,38941,294,294,160,70
+musique-2hop__272714_113442,musique,2hop,Peace Concluded,John Everett Millais,13 August 1896,163,38941,294,163,19,70
+musique-2hop__75169_92673,musique,2hop,where is the starting meridian for the longitude system,North Pole,latitude 90 ° North,3,1465931,2,2,0,0
+musique-2hop__263728_705527,musique,2hop,Anwer Ali,Muhammad Shah,Ahmad Shah Bahadur,607,90322,961,607,4,137
+musique-2hop__57209_67668,musique,2hop,who plays barney from how i met your mother,Neil Patrick Harris,Nightwing / Dick Grayson,4,439236,103,4,0,225
+musique-2hop__49409_67668,musique,2hop,who played barney on how i met your mother,Neil Patrick Harris,Nightwing / Dick Grayson,3,439236,103,3,0,225
+musique-2hop__84971_67668,musique,2hop,count olaf a series of unfortunate events netflix,Neil Patrick Harris,Nightwing / Dick Grayson,4,439236,103,4,0,225
+musique-2hop__301587_233146,musique,2hop,James Mayer de Rothschild,Mayer Amschel Rothschild,Amschel Moses Rothschild,1945,20735,828,828,31,63
+musique-2hop__280451_84616,musique,2hop,Andrea Dotti,Audrey Hepburn,for Best Performance by a Leading Actress in a Play in Ondine,1848,485355,40,40,809,9
+musique-2hop__2148_78851,musique,2hop,The Amateur Boxing Golden Gloves are held at which location in NYC,Madison Square Garden,Brooklyn Nets NBA,4,1185671,1357,4,0,0
+musique-2hop__744371_78851,musique,2hop,1976 Democratic National Convention,Madison Square Garden,Brooklyn Nets NBA,1289,1185671,1357,1289,66,0
+musique-2hop__7906_78851,musique,2hop,Where was Jim Foster when he came up with the idea for arena football,Madison Square Garden,Brooklyn Nets NBA,8,1185671,1357,8,0,0
+musique-2hop__840174_78851,musique,2hop,2004 Republican National Convention,Madison Square Garden,Brooklyn Nets NBA,10416,1185671,1357,1357,359,0
+musique-2hop__2150_78851,musique,2hop,At what venue does the Amateur Boxing Golden Gloves take place,Madison Square Garden,Brooklyn Nets NBA,7,1185671,1357,7,0,0
+musique-2hop__730788_72813,musique,2hop,Girlfriend,Bobby Brown,a Western District uniformed officer,1242834,326874,6,6,0,0
+musique-2hop__808562_72813,musique,2hop,Don't Be Cruel,Bobby Brown,a Western District uniformed officer,6036,326874,6,6,1422,0
+musique-2hop__683203_72813,musique,2hop,Don't Be Cruel,Bobby Brown,a Western District uniformed officer,6036,326874,6,6,1422,0
+musique-2hop__747306_72813,musique,2hop,Go for Broke,Bobby Brown,a Western District uniformed officer,3269,326874,6,6,30,0
+musique-2hop__81825_49084,musique,2hop,who took the sword out of the stone,Arthur,Liam Thomas Garrigan,7,18317123,1440,7,0,0
+musique-2hop__10620_79092,musique,2hop,What legendary figure was featured in the Historia Regum Britanniae,Arthur,lava samples have been dated at 341 to 335 million years old,3,18317123,0,0,0,0
+musique-2hop__10620_49084,musique,2hop,What legendary figure was featured in the Historia Regum Britanniae,Arthur,Liam Thomas Garrigan,3,18317123,1440,3,0,0
+musique-2hop__61714_52026,musique,2hop,who is pam married to on the office,Jim,``Niagara '',3,44980496,0,0,0,0
+musique-2hop__752214_639679,musique,2hop,Queen of the Elephants,Mark Shand,Clio Goldsmith,133,4079,295,133,35,39
+musique-2hop__61714_42553,musique,2hop,who is pam married to on the office,Jim,"the season finale, ``The Job, ''",3,44980496,0,0,0,0
+musique-2hop__61714_64633,musique,2hop,who is pam married to on the office,Jim,``The Negotiation '',3,44980496,0,0,0,0
+musique-2hop__61714_53995,musique,2hop,who is pam married to on the office,Jim,"during the highly anticipated, hour long episode, ``Niagara ''",3,44980496,0,0,0,0
+musique-2hop__846921_160249,musique,2hop,Aeacides of Epirus,Pyrrhus,323–272 BC,1613,85395,2,2,435,2
+musique-2hop__557284_160249,musique,2hop,Antigone,Pyrrhus,323–272 BC,378694,85395,2,2,355,2
+musique-2hop__32887_235620,musique,2hop,What dynasty can the oldest wooden buildings in China be dated to,Tang,Emperor Zhaozong of Tang,4,9101474,517,4,0,0
+musique-2hop__29893_29898,musique,2hop,Who owns and operates most of the CBC television stations,CBC itself,CFJC-TV in Kamloops,5,1051,122,5,3,0
+musique-2hop__806869_56873,musique,2hop,Andrea Silenzi,Nottingham Forest,1898 and 1959,1230,661059,157,157,72,24
+musique-2hop__442175_56873,musique,2hop,Jamie Ward,Nottingham Forest,1898 and 1959,23559,661059,157,157,806,24
+musique-2hop__327688_56873,musique,2hop,Craig Westcarr,Nottingham Forest,1898 and 1959,4658,661059,157,157,36,24
+musique-2hop__337223_56873,musique,2hop,Mark Crossley,Nottingham Forest,1898 and 1959,4548,661059,157,157,243,24
+musique-2hop__629030_56873,musique,2hop,1979–80 European Cup,Nottingham Forest,1898 and 1959,213,661059,157,157,24,24
+musique-2hop__216959_204037,musique,2hop,Cherchez le garçon,Taxi Girl,Daniel Darc,1064,1064,830,830,20,116
+musique-2hop__23459_35123,musique,2hop,Who was most influential in Islamic philosophy,Ibn Sina,980–1037,3,444024,1575,3,0,126
+musique-2hop__41158_35123,musique,2hop,"This person proposed explanations for the origins of earthquakes and the formation of mountains, what was his name",Ibn Sina,980–1037,4,444024,1575,4,0,126
+musique-2hop__862994_69048,musique,2hop,Gloria Kemasuode,Delta State,Honorable Justice Abiodun Smith,132,616333,2,2,0,0
+musique-2hop__204493_69048,musique,2hop,Fred Aghogho Brume,Delta State,Honorable Justice Abiodun Smith,109,616333,2,2,10,0
+musique-2hop__562154_69048,musique,2hop,DeltaWomen,Delta State,Honorable Justice Abiodun Smith,1594,616333,2,2,0,0
+musique-2hop__226204_69048,musique,2hop,Friday Osanebi,Delta State,Honorable Justice Abiodun Smith,907,616333,2,2,262,0
+musique-2hop__263638_69048,musique,2hop,Tebesa Nemine,Delta State,Honorable Justice Abiodun Smith,5,616333,2,2,0,0
+musique-2hop__22431_16335,musique,2hop,Who were the largest single group of foreigners in 2010,Italians,inter-marriage and conversions in the time of the Roman Empire,5,3254486,27,5,0,0
+musique-2hop__333020_69048,musique,2hop,Orezi,Delta State,Honorable Justice Abiodun Smith,7159,616333,2,2,160,0
+musique-2hop__21103_16335,musique,2hop,What group of Jews represent the bulk of modern Jewry,Ashkenazi Jews,inter-marriage and conversions in the time of the Roman Empire,3,905023,27,3,0,58
+musique-2hop__21103_16334,musique,2hop,What group of Jews represent the bulk of modern Jewry,Ashkenazi Jews,modern-day Italians,3,905023,304,3,0,44
+musique-2hop__21104_16334,musique,2hop,Which group represents at least 70% of Jews worldwide,Ashkenazi Jews,modern-day Italians,10,905023,304,10,0,44
+musique-2hop__21104_16335,musique,2hop,Which group represents at least 70% of Jews worldwide,Ashkenazi Jews,inter-marriage and conversions in the time of the Roman Empire,10,905023,27,10,0,58
+musique-2hop__607517_161450,musique,2hop,Bandar-e Gaz County,Golestan Province,in the north-east of the country south of the Caspian Sea,91,100352,32,32,76,13
+musique-2hop__391258_161450,musique,2hop,Maraveh Tappeh County,Golestan Province,in the north-east of the country south of the Caspian Sea,239,100352,32,32,214,13
+musique-2hop__525581_161450,musique,2hop,Aqqala County,Golestan Province,in the north-east of the country south of the Caspian Sea,206,100352,32,32,198,13
+musique-2hop__582045_161450,musique,2hop,Gonbad-e Qabus County,Golestan Province,in the north-east of the country south of the Caspian Sea,417,100352,32,32,357,13
+musique-2hop__307218_161450,musique,2hop,Minudasht County,Golestan Province,in the north-east of the country south of the Caspian Sea,194,100352,32,32,179,13
+musique-2hop__835914_91104,musique,2hop,IRS-P2,ISRO,ATS - 6 (Applications Technology Satellite - 6),308,651883,0,0,52,0
+musique-2hop__822113_91104,musique,2hop,GSAT-7,ISRO,ATS - 6 (Applications Technology Satellite - 6),3972,651883,0,0,1360,0
+musique-2hop__560534_91104,musique,2hop,IRS-P3,ISRO,ATS - 6 (Applications Technology Satellite - 6),913,651883,0,0,69,0
+musique-2hop__329591_91104,musique,2hop,INSAT-4CR,ISRO,ATS - 6 (Applications Technology Satellite - 6),455,651883,0,0,132,0
+musique-2hop__575797_91104,musique,2hop,INSAT-4CR,ISRO,ATS - 6 (Applications Technology Satellite - 6),455,651883,0,0,132,0
+musique-2hop__449673_91104,musique,2hop,RESOURCESAT-2,ISRO,ATS - 6 (Applications Technology Satellite - 6),2570,651883,0,0,176,0
+musique-2hop__171254_383727,musique,2hop,Alice Clere,William Boleyn,Geoffrey Boleyn,128,1298,1172,128,24,169
+musique-2hop__44652_165532,musique,2hop,who played zeb in how the west was won,George Peppard,Sherry Boucher,3,20933,158,3,1,35
+musique-2hop__861047_110949,musique,2hop,Beat Hotel,Mauro Scocco,11 September 1962,6866,790,542,542,13,3
+musique-2hop__780238_110949,musique,2hop,Till dom ensamma,Mauro Scocco,11 September 1962,4,790,542,4,3,3
+musique-2hop__685930_110949,musique,2hop,Hits,Mauro Scocco,11 September 1962,3242882,790,542,542,0,3
+musique-2hop__635544_110949,musique,2hop,Ratata,Mauro Scocco,11 September 1962,3440,790,542,542,102,3
+musique-2hop__711639_110949,musique,2hop,Sarah,Mauro Scocco,11 September 1962,30378662,790,542,542,0,3
+musique-2hop__655505_110949,musique,2hop,Till dom ensamma,Mauro Scocco,11 September 1962,4,790,542,4,3,3
+musique-2hop__6827_55848,musique,2hop,Who bought FleetBoston Financial,Bank of America,"November 3, 1930",9,3610175,914,9,0,297
+musique-2hop__511296_2684,musique,2hop,Terminator,Arnold Schwarzenegger,"""Donda West Law""",1826378,1044828,23,23,126433,0
+musique-2hop__242045_2684,musique,2hop,Maria Shriver,Arnold Schwarzenegger,"""Donda West Law""",83368,1044828,23,23,10123,0
+musique-2hop__87053_319330,musique,2hop,who is the 28th president of the united states,Woodrow Wilson,Jessie Woodrow Wilson,4,1182319,421,4,0,261
+musique-2hop__498251_126089,musique,2hop,Laren,North Holland,Johan Remkes,68466,255503,1116,1116,367,26
+musique-2hop__552607_126089,musique,2hop,Zeevang,North Holland,Johan Remkes,478,255503,1116,478,126,26
+musique-2hop__731956_126089,musique,2hop,Castricum,North Holland,Johan Remkes,10537,255503,1116,1116,387,26
+musique-2hop__804417_126089,musique,2hop,Bergen,North Holland,Johan Remkes,3044063,255503,1116,1116,4564,26
+musique-2hop__538412_126089,musique,2hop,Schermer,North Holland,Johan Remkes,115961,255503,1116,1116,94,26
+musique-2hop__25788_25839,musique,2hop,What was designed to standardize the connection of computer peripherals,USB,five unit loads,3,45095958,148,3,0,0
+musique-2hop__276637_126089,musique,2hop,Pavillion Welgelegen,North Holland,Johan Remkes,3,255503,1116,3,0,26
+musique-2hop__466700_214359,musique,2hop,Good Little Girls,Blue County,Aaron Benward,407,2593,1095,407,39,220
+musique-2hop__25797_25839,musique,2hop,1.1 was the first widely used version of what,USB,five unit loads,6,45095958,148,6,0,0
+musique-2hop__998_25839,musique,2hop,What interface replaced FireWire in later iterations of the iPod,USB,five unit loads,3,45095958,148,3,0,0
+musique-2hop__200391_44187,musique,2hop,Vance Page,Wilson,a Wilson volleyball,112,32259942,755,112,0,0
+musique-2hop__10515_21567,musique,2hop,Where did most of the invasion in the Eastern Roman Empire take place,the Balkans,John Kukuzelis,6,6156852,1412,6,0,0
+musique-2hop__70490_21567,musique,2hop,what region was referred to as the powderkeg of europe,the Balkans,John Kukuzelis,5,6156852,1412,5,0,0
+musique-2hop__9930_21567,musique,2hop,What region has no mention,the Balkans,John Kukuzelis,5,6156852,1412,5,0,0
+musique-2hop__502473_634689,musique,2hop,Mehmet Hayri Tarhan,Malko Tarnovo,Malko Tarnovo Municipality,3,3404,64,3,0,64
+musique-2hop__785711_63853,musique,2hop,Augrabies Falls,Orange River,Thaba Putsoa,7891,89647,333,333,2581,10
+musique-2hop__785711_73244,musique,2hop,Augrabies Falls,Orange River,Thaba Putsoa,7891,89647,333,333,2581,10
+musique-2hop__207597_63853,musique,2hop,Caledon River,Orange River,Thaba Putsoa,2590,89647,333,333,221,10
+musique-2hop__207597_73244,musique,2hop,Caledon River,Orange River,Thaba Putsoa,2590,89647,333,333,221,10
+musique-2hop__89403_122023,musique,2hop,who developed an explanation for the photoelectric effect,Albert Einstein,Luitpold Gymnasium,5,8523632,1603,5,0,383
+musique-2hop__51760_122023,musique,2hop,who did mel brooks play in mr peabody and sherman,Albert Einstein,Luitpold Gymnasium,24,8523632,1603,24,0,383
+musique-2hop__223823_29898,musique,2hop,Canadian Broadcasting Centre,CBC,CFJC-TV in Kamloops,8613,4500328,122,122,539,0
+musique-2hop__434218_29898,musique,2hop,Don Newman,CBC,CFJC-TV in Kamloops,4074,4500328,122,122,898,0
+musique-2hop__839126_472799,musique,2hop,Cadore 33,Sergio Dalma,Eurovision Song Contest 1991,33,1392,1123,33,14,4
+musique-2hop__10114_599630,musique,2hop,Where are Protestants especially notable in Zhejiang,Wenzhou,Yongjia County,3,266442,1591,3,0,447
+musique-2hop__85958_87295,musique,2hop,who played eliza doolittle in my fair lady,Julie Andrews,Queen dowager Clarisse Renaldi,3,246475,16,3,0,4
+musique-2hop__284613_87295,musique,2hop,The Last of the Really Great Whangdoodles,Julie Andrews,Queen dowager Clarisse Renaldi,1049,246475,16,16,175,4
+musique-2hop__542569_87295,musique,2hop,A Spoonful of Sugar,Julie Andrews,Queen dowager Clarisse Renaldi,20743,246475,16,16,191,4
+musique-2hop__219456_87295,musique,2hop,On Golden Pond,Julie Andrews,Queen dowager Clarisse Renaldi,23006,246475,16,16,81,4
+musique-2hop__761291_87295,musique,2hop,Home: A Memoir of My Early Years,Julie Andrews,Queen dowager Clarisse Renaldi,448,246475,16,16,185,4
+musique-2hop__776637_87295,musique,2hop,Julie,Julie Andrews,Queen dowager Clarisse Renaldi,11587106,246475,16,16,10959,4
+musique-2hop__347_59409,musique,2hop,Who acquired the parent company of the music service Beyoncé owns part of,Jay Z,three different relationships he had in the past,3,2251626,3,3,0,0
+musique-2hop__345_59409,musique,2hop,The parent company of Tidal became under the ownership of whom in 2015,Jay Z,three different relationships he had in the past,5,2251626,3,3,0,0
+musique-2hop__9_59409,musique,2hop,Which artist did Beyonce marry,Jay Z,three different relationships he had in the past,7,2251626,3,3,0,0
+musique-2hop__14_59409,musique,2hop,Who is Beyoncé married to,Jay Z,three different relationships he had in the past,5,2251626,3,3,0,0
+musique-2hop__681463_402641,musique,2hop,Chiang Hsiao-wen,Chiang Ching-kuo,Chiang Hsiao-wu,1871,24113,622,622,7,37
+musique-2hop__69_59409,musique,2hop,Which artist was associated with Beyoncé's premiere solo recording,Jay Z,three different relationships he had in the past,5,2251626,3,3,0,0
+musique-2hop__2613_59409,musique,2hop,Which famous rapper bought Aspiro,Jay Z,three different relationships he had in the past,7,2251626,3,3,0,0
+musique-2hop__66_59409,musique,2hop,Beyonce's first solo album in the U.S. with what artist in the lead single,Jay Z,three different relationships he had in the past,6,2251626,3,3,0,0
+musique-2hop__789565_416401,musique,2hop,Empress Dowager Huang,Wang Yanjun,Wang Jipeng,13,600,264,13,2,33
+musique-2hop__89632_40480,musique,2hop,where did they film the movie the patriot,South Carolina,Charleston Orange district,3,13041554,17,3,0,0
+musique-2hop__24441_36630,musique,2hop,When were young boys employed in the glass making industries,early 20th century,United Kingdom and Prussia,6,19414206,190,6,0,0
+musique-2hop__23297_23366,musique,2hop,Who broke the agreement with the invasion of Bukovina,Stalin,reinforce a public affection for Germany,3,5485833,64,3,0,0
+musique-2hop__71715_50429,musique,2hop,dukes of hazzard took place in what state,Georgia,"10,310,371 (2016 est.)",20,39519437,0,0,0,0
+musique-2hop__68981_39234,musique,2hop,what is the most common religion in southeast asia,Islam,"Hephthalite Empire,",3,81976920,656,3,0,0
+musique-2hop__33288_157788,musique,2hop,Who was first to invade Manchuria,Japan,Yamanote Line loop,3,84097002,223,3,0,0
+musique-2hop__81268_85407,musique,2hop,what is the city in italy that is under water,Venice,"260,897",3,10167255,98,3,0,0
+musique-2hop__15368_17873,musique,2hop,Who did Elizabeth surpass in longest lived British monarch,Queen Victoria,"palace was seldom used, even neglected",4,1386949,84,4,0,0
+musique-2hop__80375_90181,musique,2hop,what ocean is off the east coast of the united states,the Atlantic Ocean,Milwaukee Deep,4,33533431,956,4,0,191
+musique-2hop__9512_36630,musique,2hop,When were cog-railways built in the Alps,early in the 20th century,United Kingdom and Prussia,3,49853,190,3,3,0
+musique-2hop__77233_33207,musique,2hop,who abolished sati partha (practice) in india,Queen Victoria,a long period of prosperity for the British people,4,1386949,78,4,0,0
+musique-2hop__30390_92972,musique,2hop,When did Hayek start working on Abuse of Reason,During World War II,much of the European industrial infrastructure had been destroyed,6,341218,24,6,0,0
+musique-2hop__12039_11957,musique,2hop,Where do most university graduates stay after acquiring a degree,in Houston,erosion of the Rocky Mountains,4,5417777,494,4,433,0
+musique-2hop__31995_8583,musique,2hop,Where were Steven Spielberg's granparents from,Ukraine,Iranic Sarmatians and the Germanic Goths,7,33959742,51,7,0,0
+musique-2hop__29339_40482,musique,2hop,"Besides Georgia, what other state primary did Edwards win",South Carolina,Edmund Bellinger,4,13041554,246,4,0,0
+musique-2hop__1845_38366,musique,2hop,In what borough is the Riverdale neighborhood located,the Bronx,"1,438,159",6,3095929,93,6,0,0

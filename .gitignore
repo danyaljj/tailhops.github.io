@@ -220,8 +220,11 @@ __marimo__/
 # --- comptail generated artifacts ---
 /data/cache/
 /data/*.parquet
-/data/*.csv
-/figures/*.png
+
+# run logs / scheduler output (kept local, not tracked)
+/nohup.out
+/scripts/*.out
+/scripts/outputs/
 
 # Claude Artifacts
 .claude/
