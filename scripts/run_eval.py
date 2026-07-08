@@ -25,6 +25,14 @@ from comptail.eval.model import load_backend
 from comptail.eval.runner import Condition, run_eval
 
 DATASETS = ["2wiki", "musique"]
+# Templated datasets are selectable by name but excluded from the `all` default
+# (they're built on demand and `all` targets the natural-language benchmarks).
+# The `*_stratified` variants are the factorial scenario subsets written by
+# scripts/stratify_by_popularity.py.
+TEMPLATED = [
+    "wd_advisor", "wd_advisor_stratified",
+    "wd_birthplace", "wd_birthplace_stratified",
+]
 
 
 def _summary(results) -> str:
@@ -52,7 +60,7 @@ def run_one(dataset: str, backend, condition: Condition, limit: int | None, max_
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", choices=[*DATASETS, "all"], default="all")
+    ap.add_argument("--dataset", choices=[*DATASETS, *TEMPLATED, "all"], default="all")
     ap.add_argument("--backend", choices=["vllm", "transformers"], default="vllm")
     ap.add_argument("--condition", choices=[c.value for c in Condition], default="direct")
     ap.add_argument("--limit", type=int, default=None, help="cap items per dataset")

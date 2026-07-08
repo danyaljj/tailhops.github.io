@@ -51,7 +51,7 @@ nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader
 
 # 1) Eval: batched vLLM pass over both datasets -> data/results_{ds}.jsonl
 echo ">>> running eval (OLMo-2 base, DIRECT, vLLM)"
-python scripts/run_eval.py --dataset all --backend vllm --gpu-mem 0.90
+python scripts/run_eval.py --dataset $1 --backend vllm --gpu-mem 0.90
 
 # 2) Figures: join freq+results and render the four accuracy figures per dataset
 echo ">>> rendering figures"

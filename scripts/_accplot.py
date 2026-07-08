@@ -69,4 +69,11 @@ def yerr(rate: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     return np.clip(np.vstack([rate - lo, hi - rate]), 0, None)
 
 
-DATASET_LABEL = {"2wiki": "2WikiMultihopQA", "musique": "MuSiQue"}
+DATASET_LABEL = {
+    "2wiki": "2WikiMultihopQA",
+    "musique": "MuSiQue",
+    "wd_advisor": "Templated: advisor-of-author",
+    "wd_advisor_stratified": "Templated: advisor-of-author (factorial)",
+    "wd_birthplace": "Templated: birthplace-of-author",
+    "wd_birthplace_stratified": "Templated: birthplace-of-author (factorial)",
+}
