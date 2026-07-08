@@ -53,9 +53,15 @@ def load_merged(dataset: str, data_dir: str | Path = DATA_DIR) -> pd.DataFrame:
 
 
 def _longtail_dense(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
-    ans_lo = df.f_answer.quantile(_Q_LOW)
-    ans_hi = df.f_answer.quantile(_Q_HIGH)
-    head_lo = df.f_head.quantile(_Q_LOW)
-    is_longtail = (df.f_answer <= ans_lo) & (df.f_head > head_lo)
-    is_dense = (df.f_answer >= ans_hi) & (df.f_head > head_lo)
+    # For the templated dataset the rareness axis is Wikipedia pageviews; prefer
+    # the explicit pv_* columns when the pageview table supplied them, else fall
+    # back to the infini-gram f_* columns (the pageview table mirrors pv->f, so
+    # this is belt-and-suspenders and keeps the NL datasets unchanged).
+    answer = df.pv_answer if "pv_answer" in df.columns else df.f_answer
+    head = df.pv_head if "pv_head" in df.columns else df.f_head
+    ans_lo = answer.quantile(_Q_LOW)
+    ans_hi = answer.quantile(_Q_HIGH)
+    head_lo = head.quantile(_Q_LOW)
+    is_longtail = (answer <= ans_lo) & (head > head_lo)
+    is_dense = (answer >= ans_hi) & (head > head_lo)
     return is_longtail, is_dense
