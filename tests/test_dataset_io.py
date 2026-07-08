@@ -12,7 +12,8 @@ def _sample():
             item_id="2wiki-1",
             dataset="2wiki",
             question="Who is the mother of the director of Film X?",
-            head=Entity(name="Film X", qid="Q10", aliases=("Film X (1990)",)),
+            head=Entity(name="Film X", qid="Q10", aliases=("Film X (1990)",),
+                        wiki_title="Film X (1990 film)"),
             bridge=Entity(name="John Smith", qid="Q11", aliases=("J. Smith", "Johnny Smith")),
             answer=Entity(name="Jane Roe"),
             sub_q_a="director of Film X?",
@@ -37,6 +38,9 @@ def test_item_dict_roundtrip_preserves_entities():
     assert back == item
     assert back.bridge.aliases == ("J. Smith", "Johnny Smith")
     assert isinstance(back.head.aliases, tuple)
+    # wiki_title is carried separately from name (pageviews keys on it).
+    assert back.head.wiki_title == "Film X (1990 film)"
+    assert back.answer.wiki_title is None
 
 
 def test_dump_load_roundtrip(tmp_path):

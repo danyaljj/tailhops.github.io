@@ -17,7 +17,12 @@ from comptail.data.schema import Entity, TwoHopItem
 
 
 def _entity_to_dict(e: Entity) -> dict:
-    return {"name": e.name, "qid": e.qid, "aliases": list(e.aliases)}
+    return {
+        "name": e.name,
+        "qid": e.qid,
+        "aliases": list(e.aliases),
+        "wiki_title": e.wiki_title,
+    }
 
 
 def _entity_from_dict(d: dict) -> Entity:
@@ -25,6 +30,7 @@ def _entity_from_dict(d: dict) -> Entity:
         name=d["name"],
         qid=d.get("qid"),
         aliases=tuple(d.get("aliases") or ()),
+        wiki_title=d.get("wiki_title"),
     )
 
 

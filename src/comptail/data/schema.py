@@ -18,6 +18,10 @@ class Entity:
     name: str
     qid: str | None = None          # Wikidata id when known
     aliases: tuple[str, ...] = ()   # populated by freq.aliases
+    # Canonical English-Wikipedia page title, kept separate from `name` because
+    # the pageviews instrument keys on the exact title (e.g. "Mercury (element)")
+    # while `name` is the clean question surface form. None -> fall back to name.
+    wiki_title: str | None = None
 
     def surface_forms(self) -> tuple[str, ...]:
         seen: dict[str, None] = {}

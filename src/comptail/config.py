@@ -71,3 +71,29 @@ WIKIPEDIA_USER_AGENT = os.environ.get(
 )
 # Cap aliases kept per entity so OR-queries don't explode on high-alias entities.
 ALIAS_MAX = int(os.environ.get("COMPTAIL_ALIAS_MAX", "25"))
+
+# --- Wikipedia pageviews (the popularity instrument) -------------------------
+# For the templated `wd_advisor` dataset the rareness axis is Wikipedia page
+# *popularity*, not literal Dolma frequency: PopQA-style, reproducible, and a
+# well-established proxy for pretraining exposure. Pageviews come from the
+# Wikimedia REST API, summed over a FIXED month window so the axis is stable
+# across rebuilds (the REST metric starts 2015-07). Keyed on `Entity.wiki_title`.
+# Responses are cached on disk (zero network on rerun).
+PAGEVIEWS_API_URL = os.environ.get(
+    "COMPTAIL_PAGEVIEWS_URL",
+    "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article",
+)
+# Inclusive month bounds (YYYYMM) for the summed window.
+PAGEVIEWS_START = os.environ.get("COMPTAIL_PAGEVIEWS_START", "202201")
+PAGEVIEWS_END = os.environ.get("COMPTAIL_PAGEVIEWS_END", "202412")
+PAGEVIEWS_PROJECT = os.environ.get("COMPTAIL_PAGEVIEWS_PROJECT", "en.wikipedia")
+PAGEVIEWS_TIMEOUT_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_TIMEOUT", "30"))
+# Wikimedia APIs 403 a generic UA; a descriptive contact string is required.
+PAGEVIEWS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)
+# Client-side pace between live calls (Wikimedia REST asks for courteous rates).
+PAGEVIEWS_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_MIN_INTERVAL", "0.1"))
+
+# --- Wikidata Query Service (templated-dataset construction) -----------------
+WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "https://query.wikidata.org/sparql")
+WDQS_TIMEOUT_S = float(os.environ.get("COMPTAIL_WDQS_TIMEOUT", "120"))
+WDQS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)
