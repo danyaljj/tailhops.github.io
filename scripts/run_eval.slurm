@@ -49,15 +49,31 @@ export PATH="$CUDA_HOME/bin:$PATH"
 
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader || true
 
-# 1) Eval: batched vLLM pass over both datasets -> data/results_{ds}.jsonl
-echo ">>> running eval (OLMo-2 base, DIRECT, vLLM)"
-python scripts/run_eval.py --dataset $1 --backend vllm --gpu-mem 0.90
+# Dataset to eval; defaults to the natural-language benchmarks. Pass a name to
+# target one: sbatch scripts/run_eval.slurm wd_advisor_stratified
+DATASET="${1:-all}"
 
-# 2) Figures: join freq+results and render the four accuracy figures per dataset
+# 1) Eval: batched vLLM pass -> data/results_{ds}.jsonl
+echo ">>> running eval (OLMo-2 base, DIRECT, vLLM) on: $DATASET"
+python scripts/run_eval.py --dataset "$DATASET" --backend vllm --gpu-mem 0.90
+
+# 2) Figures: the templated wd_* datasets use the popularity figure; the
+# natural-language benchmarks use the four frequency figures. Skip both when
+# the two families' figure scripts don't cover $DATASET.
 echo ">>> rendering figures"
-python scripts/plot_acc_longtail_vs_dense.py --dataset all
-python scripts/plot_acc_vs_fanswer.py --dataset all
-python scripts/plot_acc_vs_freq_3panel.py --dataset all
-python scripts/plot_acc_heatmap_fbridge_fanswer.py --dataset all
+case "$DATASET" in
+  wd_*)
+    python scripts/plot_acc_vs_popularity.py --dataset "$DATASET"
+    ;;
+  2wiki|musique|all)
+    python scripts/plot_acc_longtail_vs_dense.py --dataset all
+    python scripts/plot_acc_vs_fanswer.py --dataset all
+    python scripts/plot_acc_vs_freq_3panel.py --dataset all
+    python scripts/plot_acc_heatmap_fbridge_fanswer.py --dataset all
+    ;;
+  *)
+    echo "no figure script for dataset '$DATASET'; skipping figures"
+    ;;
+esac
 
 echo ">>> done. results in data/results_*.jsonl, figures in figures/"
