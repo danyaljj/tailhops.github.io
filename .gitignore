@@ -220,6 +220,7 @@ __marimo__/
 # --- comptail generated artifacts ---
 /data/cache/
 /data/*.parquet
+.DS_Store
 
 # run logs / scheduler output (kept local, not tracked)
 /nohup.out
