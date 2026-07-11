@@ -184,6 +184,11 @@ def _qid_from_uri(uri: str) -> str | None:
     return tail if tail.startswith("Q") and tail[1:].isdigit() else None
 
 
+def _is_bare_qid(s: str) -> bool:
+    """True for a bare Wikidata id like ``Q42`` (no label, just the id string)."""
+    return bool(s) and s.startswith("Q") and s[1:].isdigit()
+
+
 def _aliases_from_altlabel(alt: str | None, canonical: str) -> tuple[str, ...]:
     """Split the label service's comma-joined altLabel string into unique forms.
 
@@ -209,6 +214,13 @@ def _entity_from_binding(binding: dict, prefix: str) -> Entity:
     name = _val(binding, f"{prefix}Label") or ""
     uri = _val(binding, prefix) or ""
     title = _val(binding, f"{prefix}Title")
+    # The WDQS label service intermittently fails to attach a label (notably for
+    # VALUES-bound variables) and returns the bare QID as the "label" — which then
+    # leaks into the templated question ("Where was Q42 born?"). The enwiki title
+    # comes from a different binding (schema:name, not the label service) and is
+    # reliable, so fall back to it; only if that's missing too keep the raw QID.
+    if _is_bare_qid(name):
+        name = title or name
     return Entity(
         name=name,
         qid=_qid_from_uri(uri),

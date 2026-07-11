@@ -75,6 +75,30 @@ def test_binding_maps_to_full_item():
     assert item.has_subquestions()
 
 
+def test_bare_qid_label_falls_back_to_wiki_title():
+    # The WDQS label service sometimes returns the bare QID as the "label"; the
+    # reliable enwiki title (headTitle/bridgeTitle) must be used for the name so it
+    # never leaks into the templated question, e.g. "Where was Q42 born?".
+    b = _binding()
+    b["bridgeLabel"] = _lit("Q1035")  # label service failed for the author
+    item = binding_to_item(b, BIRTHPLACE_SCHEMA)
+    assert item is not None
+    assert item.bridge.name == "Charles Darwin"  # from bridgeTitle, not the QID
+    assert item.bridge.qid == "Q1035"
+    assert item.sub_q_b == "Where was Charles Darwin born?"
+    assert "Q1035" not in item.sub_q_b
+
+
+def test_bare_qid_label_keeps_qid_when_no_title():
+    # No usable title either -> keep the raw QID rather than inventing a name.
+    b = _binding()
+    b["bridgeLabel"] = _lit("Q1035")
+    b.pop("bridgeTitle")
+    item = binding_to_item(b, BIRTHPLACE_SCHEMA)
+    assert item is not None
+    assert item.bridge.name == "Q1035"
+
+
 def test_binding_without_head_qid_is_dropped():
     b = _binding()
     b["head"] = {"type": "bnode", "value": "t123"}  # not an entity IRI -> no qid
