@@ -45,11 +45,73 @@ class ModelBackend(Protocol):
 _STOP = ["\n"]
 
 
-class VLLMBackend:
-    """vLLM-backed OLMo. Preferred for batch throughput + logprobs."""
+def sampling_config(
+    *,
+    chat: bool,
+    enable_thinking: bool,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    top_k: int | None = None,
+    min_p: float | None = None,
+    seed: int | None = None,
+) -> dict[str, Any]:
+    """Decoding parameters keyed on the mode.
 
-    def __init__(self, model: str = DEFAULT_MODEL, **kwargs) -> None:
+    Base completion is greedy (`temperature=0`) — it is the reproducible frequency
+    instrument. Reasoning/instruct models degrade badly under greedy decoding
+    (repetition, truncated traces), so the chat path *samples* with the
+    model-recommended settings (Qwen3: thinking 0.6 / 0.95 / 20, non-thinking
+    0.7 / 0.8 / 20; `min_p=0`). Any explicit argument overrides the default.
+    """
+    if not chat:
+        return {"temperature": 0.0}
+    if enable_thinking:
+        cfg: dict[str, Any] = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+    else:
+        cfg = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}
+    for key, val in (
+        ("temperature", temperature), ("top_p", top_p), ("top_k", top_k),
+        ("min_p", min_p), ("seed", seed),
+    ):
+        if val is not None:
+            cfg[key] = val
+    return cfg
+
+
+class VLLMBackend:
+    """vLLM-backed model. Preferred for batch throughput + logprobs.
+
+    Two modes. Base (default): prompts are raw completion text and generation
+    stops at the first newline (OLMo few-shot). Chat (`chat=True`): each prompt is
+    a user message wrapped with `system` and run through the tokenizer's chat
+    template — required for instruct/reasoning models. In chat mode the newline
+    stop is dropped (it would truncate a `<think>` block) and `enable_thinking`
+    toggles the reasoning trace via the template.
+    """
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        *,
+        chat: bool = False,
+        enable_thinking: bool = False,
+        system: str | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        seed: int | None = None,
+        **kwargs,
+    ) -> None:
         self.model = model
+        self.chat = chat
+        self.enable_thinking = enable_thinking
+        self.system = system
+        # Decoding overrides for the chat/sampling path (None -> model-recommended).
+        self._sampling: dict[str, Any] = {
+            "temperature": temperature, "top_p": top_p, "top_k": top_k,
+            "min_p": min_p, "seed": seed,
+        }
         # vLLM is a heavy, Linux+CUDA-only import; keep it inside __init__ so the
         # package (and the offline test suite) imports without the eval extra.
         import vllm
@@ -60,14 +122,26 @@ class VLLMBackend:
         self._llm = vllm.LLM(model=model, **kwargs)
 
     def _params(self, max_new_tokens: int):
-        # Greedy (temperature=0); logprobs=1 gives the chosen token's logprob,
-        # which feeds the calibration diagnostic (conf_2hop).
+        # Greedy for base completion; sampled for chat/reasoning (see
+        # `sampling_config`). logprobs=1 gives the chosen token's logprob for the
+        # calibration diagnostic (conf_2hop). No newline stop in chat mode — a
+        # reasoning trace spans many lines.
+        cfg = sampling_config(
+            chat=self.chat, enable_thinking=self.enable_thinking, **self._sampling
+        )
         return self._vllm.SamplingParams(
-            temperature=0.0,
             max_tokens=max_new_tokens,
             logprobs=1,
-            stop=_STOP,
+            stop=None if self.chat else _STOP,
+            **cfg,
         )
+
+    def _messages(self, user: str) -> list[dict[str, str]]:
+        msgs: list[dict[str, str]] = []
+        if self.system:
+            msgs.append({"role": "system", "content": self.system})
+        msgs.append({"role": "user", "content": user})
+        return msgs
 
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
         return self.generate_many([prompt], max_new_tokens=max_new_tokens)[0]
@@ -76,7 +150,18 @@ class VLLMBackend:
         self, prompts: list[str], *, max_new_tokens: int = 64
     ) -> list[Generation]:
         """Batched throughput path: one vLLM call over all prompts at once."""
-        outputs = self._llm.generate(prompts, self._params(max_new_tokens))
+        params = self._params(max_new_tokens)
+        if self.chat:
+            # list[Any]: vLLM's ChatCompletionMessageParam union is invariant and
+            # over-specific; our plain dict messages are the accepted shape.
+            conversations: list[Any] = [self._messages(p) for p in prompts]
+            outputs = self._llm.chat(
+                conversations,
+                params,
+                chat_template_kwargs={"enable_thinking": self.enable_thinking},
+            )
+        else:
+            outputs = self._llm.generate(prompts, params)
         return [self._to_generation(o) for o in outputs]
 
     @staticmethod
@@ -100,9 +185,30 @@ class VLLMBackend:
 class TransformersBackend:
     """HF transformers fallback. Slower; fine for small-scale dev / no vLLM."""
 
-    def __init__(self, model: str = DEFAULT_MODEL, device: str = "auto", **kwargs) -> None:
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        device: str = "auto",
+        *,
+        chat: bool = False,
+        enable_thinking: bool = False,
+        system: str | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        min_p: float | None = None,
+        seed: int | None = None,
+        **kwargs,
+    ) -> None:
         self.model = model
         self.device = device
+        self.chat = chat
+        self.enable_thinking = enable_thinking
+        self.system = system
+        self._sampling: dict[str, Any] = {
+            "temperature": temperature, "top_p": top_p, "top_k": top_k,
+            "min_p": min_p, "seed": seed,
+        }
         # Heavy imports stay local (see VLLMBackend note).
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -118,16 +224,40 @@ class TransformersBackend:
 
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
         torch = self._torch
-        inputs = self._tok(prompt, return_tensors="pt").to(self._model.device)
-        with torch.no_grad():
-            out: Any = self._model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-                return_dict_in_generate=True,
-                output_scores=True,
-                pad_token_id=self._tok.eos_token_id,
+        # Any: the transformers chat-template stubs type the return awkwardly (str
+        # vs. token ids), like `_model` above; this fallback path is not the typed
+        # contract callers rely on.
+        text_in: Any = prompt
+        if self.chat:
+            msgs = ([{"role": "system", "content": self.system}] if self.system else [])
+            msgs.append({"role": "user", "content": prompt})
+            text_in = self._tok.apply_chat_template(
+                msgs,
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=self.enable_thinking,
             )
+        inputs = self._tok(text_in, return_tensors="pt").to(self._model.device)
+        # Greedy for base completion; sampled for chat/reasoning (mirrors the vLLM
+        # backend via the shared `sampling_config`).
+        cfg = sampling_config(
+            chat=self.chat, enable_thinking=self.enable_thinking, **self._sampling
+        )
+        gen_kwargs: dict[str, Any] = {
+            "max_new_tokens": max_new_tokens,
+            "return_dict_in_generate": True,
+            "output_scores": True,
+            "pad_token_id": self._tok.eos_token_id,
+        }
+        seed = cfg.pop("seed", None)
+        if self.chat:
+            if seed is not None:
+                torch.manual_seed(seed)
+            gen_kwargs.update(do_sample=True, **cfg)
+        else:
+            gen_kwargs["do_sample"] = False
+        with torch.no_grad():
+            out: Any = self._model.generate(**inputs, **gen_kwargs)
         gen_ids = out.sequences[0, inputs["input_ids"].shape[1] :]
         token_logprobs: list[float] = []
         tokens: list[str] = []
@@ -136,8 +266,9 @@ class TransformersBackend:
             token_logprobs.append(logprob)
             tokens.append(str(self._tok.decode(tok_id)))
         text = str(self._tok.decode(gen_ids, skip_special_tokens=True))
-        # Match the vLLM stop=["\n"] behaviour: keep only the first line.
-        text = text.split("\n", 1)[0].strip()
+        # Base mode mirrors the vLLM stop=["\n"] (keep the first line); chat mode
+        # keeps the full multi-line reasoning trace for downstream extraction.
+        text = text.strip() if self.chat else text.split("\n", 1)[0].strip()
         return Generation(text=text, token_logprobs=token_logprobs, tokens=tokens)
 
     def generate_many(

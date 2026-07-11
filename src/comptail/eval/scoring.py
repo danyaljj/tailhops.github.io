@@ -32,3 +32,32 @@ def is_correct(prediction: str, gold_surface_forms: Sequence[str]) -> bool:
         if g and g in pred:
             return True
     return False
+
+
+# A reasoning model emits a `<think>...</think>` trace before its answer; an
+# explicit `Answer:` marker is requested in the prompt. Matching against the raw
+# generation would score the scratchpad, so peel the trace + marker off first.
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+_ANSWER_RE = re.compile(r"(?:^|\n)\s*answer\s*[:\-]\s*(.+)", re.IGNORECASE)
+
+
+def extract_final_answer(text: str) -> str:
+    """Pull the final answer out of a (possibly reasoning) generation.
+
+    Order: (1) if the trace closed, everything after the last `</think>` is the
+    answer region; otherwise strip any complete trace and drop an *unclosed*
+    trailing `<think>` (thinking budget exhausted before an answer). (2) Prefer
+    the last explicit `Answer:` marker. (3) Fall back to the last non-empty line.
+    """
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[-1]
+    else:
+        text = _THINK_RE.sub(" ", text)
+        if "<think>" in text:
+            text = text.rsplit("<think>", 1)[-1]
+    text = text.strip()
+    markers = list(_ANSWER_RE.finditer(text))
+    if markers:
+        return markers[-1].group(1).strip()
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return lines[-1] if lines else text

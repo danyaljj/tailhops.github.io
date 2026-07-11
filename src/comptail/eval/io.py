@@ -12,7 +12,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
-from comptail.eval.runner import ItemResult
+from comptail.eval.runner import HopTrace, ItemResult, ItemTrace
 
 
 def result_to_dict(r: ItemResult) -> dict:
@@ -24,6 +24,9 @@ def result_to_dict(r: ItemResult) -> dict:
         "correct_a": r.correct_a,
         "correct_b": r.correct_b,
         "conf_2hop": r.conf_2hop,
+        # provenance for multi-model / multi-effort sweeps
+        "model": r.model,
+        "effort": r.effort,
     }
 
 
@@ -36,6 +39,9 @@ def result_from_dict(d: dict) -> ItemResult:
         correct_a=bool(d["correct_a"]),
         correct_b=bool(d["correct_b"]),
         conf_2hop=d.get("conf_2hop"),
+        # optional: absent in legacy (pre-sweep) result files
+        model=d.get("model", ""),
+        effort=d.get("effort"),
     )
 
 
@@ -59,3 +65,73 @@ def load_results(path: str | Path) -> list[ItemResult]:
             if line:
                 results.append(result_from_dict(json.loads(line)))
     return results
+
+
+# --- raw reasoning traces (inspection-only, kept out of the results table) ----
+# One JSON object per item, each with the three per-hop raw generations. This is a
+# separate artifact from results_*.jsonl: it is large (full <think> traces) and the
+# analysis join never reads it, so freezing it here keeps the scored table lean.
+def trace_to_dict(t: ItemTrace) -> dict:
+    return {
+        "item_id": t.item_id,
+        "dataset": t.dataset,
+        "model": t.model,
+        "effort": t.effort,
+        "hops": [
+            {
+                "which": h.which,
+                "question": h.question,
+                "gold": h.gold,
+                "text": h.text,
+                "extracted": h.extracted,
+                "correct": h.correct,
+                "n_gen_tokens": h.n_gen_tokens,
+                "trace_closed": h.trace_closed,
+            }
+            for h in t.hops
+        ],
+    }
+
+
+def trace_from_dict(d: dict) -> ItemTrace:
+    return ItemTrace(
+        item_id=d["item_id"],
+        dataset=d["dataset"],
+        model=d.get("model", ""),
+        effort=d.get("effort"),
+        hops=[
+            HopTrace(
+                which=h["which"],
+                question=h["question"],
+                gold=h.get("gold", ""),
+                text=h["text"],
+                extracted=h["extracted"],
+                correct=bool(h["correct"]),
+                n_gen_tokens=int(h["n_gen_tokens"]),
+                trace_closed=bool(h.get("trace_closed", "</think>" in h["text"])),
+            )
+            for h in d["hops"]
+        ],
+    )
+
+
+def dump_traces(traces: Iterable[ItemTrace], path: str | Path) -> Path:
+    """Write raw per-item reasoning traces as jsonl. Returns the path."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for t in traces:
+            fh.write(json.dumps(trace_to_dict(t), ensure_ascii=False) + "\n")
+    return path
+
+
+def load_traces(path: str | Path) -> list[ItemTrace]:
+    """Read a jsonl file written by `dump_traces` back into `ItemTrace`s."""
+    path = Path(path)
+    traces: list[ItemTrace] = []
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                traces.append(trace_from_dict(json.loads(line)))
+    return traces
