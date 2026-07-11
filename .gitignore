@@ -221,6 +221,8 @@ __marimo__/
 /data/cache/
 /data/*.parquet
 .DS_Store
+/data/results_*
+/data/traces_*
 
 # run logs / scheduler output (kept local, not tracked)
 /nohup.out
