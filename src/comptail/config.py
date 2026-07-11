@@ -9,6 +9,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+# Load a repo-root `.env` (e.g. the API-gateway key/base-URL) into the process
+# environment before the `os.environ.get` reads below. Guarded so the offline
+# test suite still imports cleanly when python-dotenv or the file is absent.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+except ImportError:
+    pass
+
 # --- paths -------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("COMPTAIL_DATA_DIR", ROOT / "data"))
@@ -47,6 +57,20 @@ INFINIGRAM_MIN_INTERVAL_S = float(
 # --- models ------------------------------------------------------------------
 # OLMo *base* (not instruct) — corpus-matched to Dolma so frequency is literal.
 DEFAULT_MODEL = os.environ.get("COMPTAIL_MODEL", "allenai/OLMo-2-1124-7B")
+
+# --- api gateway (OpenAI-compatible) -----------------------------------------
+# For the templated datasets the popularity axis is Wikipedia pageviews (model-
+# independent), so a non-Dolma model reached over an HTTP gateway is admissible
+# here. Base URL is NOT committed (deployment-specific); set it in `.env`. The
+# key reuses the `.env` `WSE_API_KEY`. Reasoning models spend the completion
+# budget on hidden reasoning tokens, so the cap is generous and independent of
+# the runner's `max_new_tokens`; the endpoint has no server-side batching, so
+# requests are fanned out client-side up to GATEWAY_CONCURRENCY.
+GATEWAY_BASE_URL = os.environ.get("COMPTAIL_GATEWAY_BASE_URL")
+GATEWAY_API_KEY = os.environ.get("WSE_API_KEY")
+GATEWAY_MAX_COMPLETION_TOKENS = int(os.environ.get("COMPTAIL_GATEWAY_MAX_TOKENS", "2048"))
+GATEWAY_CONCURRENCY = int(os.environ.get("COMPTAIL_GATEWAY_CONCURRENCY", "8"))
+GATEWAY_MODEL = os.environ.get("GATEWAY_MODEL", "openai/gpt-5.2")
 
 # --- co-occurrence window for association ------------------------------------
 # Token window used when asking infini-gram how often two entities co-occur.

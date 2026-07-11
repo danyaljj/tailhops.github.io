@@ -9,10 +9,18 @@ STATUS: interface defined; backends stubbed. Implement `generate` for each.
 
 from __future__ import annotations
 
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from comptail.config import DEFAULT_MODEL
+from comptail.config import (
+    DEFAULT_MODEL,
+    GATEWAY_CONCURRENCY,
+    GATEWAY_MAX_COMPLETION_TOKENS,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -277,9 +285,101 @@ class TransformersBackend:
         return [self.generate(p, max_new_tokens=max_new_tokens) for p in prompts]
 
 
+class OpenAIChatBackend:
+    """OpenAI-Chat-Completions-compatible API gateway (e.g. gpt-5-nano).
+
+    Satisfies the same `ModelBackend` protocol as the in-process backends, so the
+    runner's few-shot "Question:/Answer:" prompts and containment scoring are
+    unchanged. Reasoning-model realities shape a few choices:
+
+    * Reasoning tokens count against the completion cap, so the runner's tiny
+      `max_new_tokens` is ignored in favour of a generous `max_completion_tokens`;
+      the visible answer is then truncated to the first line to mirror the vLLM
+      `stop=["\\n"]` convention scoring assumes.
+    * Reasoning models return no content logprobs, so `Generation.token_logprobs`
+      is always empty and the downstream `conf_2hop` is `None`.
+    * `temperature` is not sent (reasoning models reject non-default values).
+    * Chat Completions has no server-side batching, so `generate_many` fans the
+      prompts out over a bounded thread pool.
+    """
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        reasoning_effort: str | None = None,
+        max_completion_tokens: int = GATEWAY_MAX_COMPLETION_TOKENS,
+        concurrency: int = GATEWAY_CONCURRENCY,
+        max_retries: int = 5,
+        **kwargs,
+    ) -> None:
+        if not base_url:
+            raise ValueError(
+                "OpenAIChatBackend needs a base_url "
+                "(set COMPTAIL_GATEWAY_BASE_URL in .env or pass --base-url)"
+            )
+        if not api_key:
+            raise ValueError(
+                "OpenAIChatBackend needs an api_key (set WSE_API_KEY in .env)"
+            )
+        self.model = model
+        self.reasoning_effort = reasoning_effort
+        self.max_completion_tokens = max_completion_tokens
+        self.concurrency = max(1, concurrency)
+        # openai is an optional dep; keep the import local so the package and the
+        # offline test suite import without it (mirrors the vLLM/torch backends).
+        import openai
+
+        self._client = openai.OpenAI(
+            base_url=base_url, api_key=api_key, max_retries=max_retries, **kwargs
+        )
+
+    def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
+        # `max_new_tokens` is intentionally ignored: reasoning tokens share the
+        # completion budget, so we use the generous `max_completion_tokens`.
+        params: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_completion_tokens": self.max_completion_tokens,
+        }
+        if self.reasoning_effort is not None:
+            params["reasoning_effort"] = self.reasoning_effort
+        resp = self._client.chat.completions.create(**params)
+        content = resp.choices[0].message.content or ""
+        # Mirror the vLLM stop=["\n"] behaviour: keep only the first line.
+        text = content.strip().split("\n", 1)[0].strip()
+        return Generation(text=text, token_logprobs=[], tokens=[])
+
+    def generate_many(
+        self, prompts: list[str], *, max_new_tokens: int = 64
+    ) -> list[Generation]:
+        """Concurrent fan-out (no server-side batching), order preserved."""
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            gens = list(
+                pool.map(
+                    lambda p: self.generate(p, max_new_tokens=max_new_tokens), prompts
+                )
+            )
+        empty = sum(1 for g in gens if not g.text)
+        if empty:
+            logger.warning(
+                "%d/%d completions were empty (raise COMPTAIL_GATEWAY_MAX_TOKENS "
+                "if the reasoning budget is exhausting the completion cap)",
+                empty,
+                len(gens),
+            )
+        return gens
+
+
 def load_backend(name: str = "vllm", **kwargs) -> ModelBackend:
-    """Factory: `load_backend("vllm")` or `load_backend("transformers")`."""
-    backends = {"vllm": VLLMBackend, "transformers": TransformersBackend}
+    """Factory: `load_backend("vllm" | "transformers" | "openai")`."""
+    backends = {
+        "vllm": VLLMBackend,
+        "transformers": TransformersBackend,
+        "openai": OpenAIChatBackend,
+    }
     if name not in backends:
         raise ValueError(f"unknown backend {name!r}; choose from {sorted(backends)}")
     return backends[name](**kwargs)

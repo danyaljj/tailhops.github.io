@@ -17,6 +17,8 @@ dependencies = [
     "torch>=2.2",           # model runtime backend
     "transformers>=4.40",   # HF backend + tokenizers
     "vllm>=0.5",            # throughput + token logprobs for the calibration diagnostic
+    "openai>=1.40",         # OpenAI-compatible API-gateway backend (reasoning_effort)
+    "python-dotenv>=1.0",   # load the gateway key/base-URL from .env
 ]
 
 [project.optional-dependencies]
