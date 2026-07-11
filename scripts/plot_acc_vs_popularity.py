@@ -23,6 +23,8 @@ from _accplot import (
     COL_HEAD,
     COL_LONGTAIL,
     DATASET_LABEL,
+    DEFAULT_HOPS,
+    HOP_LABELS,
     binned_rate,
     log_bins,
     yerr,
@@ -46,10 +48,11 @@ def make_plot(dataset: str) -> str:
     )
 
     # --- top: accuracies -----------------------------------------------------
+    label_a, label_b = HOP_LABELS.get(dataset, DEFAULT_HOPS)
     series = [
         ("2-hop accuracy", df.correct_2hop.to_numpy(bool), COL_ANSWER, "o", "-"),
-        ("acc_A (work→author)", df.correct_a.to_numpy(bool), COL_HEAD, "s", "--"),
-        ("acc_B (author→advisor)", df.correct_b.to_numpy(bool), COL_BRIDGE, "^", "--"),
+        (label_a, df.correct_a.to_numpy(bool), COL_HEAD, "s", "--"),
+        (label_b, df.correct_b.to_numpy(bool), COL_BRIDGE, "^", "--"),
     ]
     for label, correct, color, marker, ls in series:
         cx, rate, lo, hi, n = binned_rate(pop, correct, bins)

@@ -77,3 +77,16 @@ DATASET_LABEL = {
     "wd_birthplace": "Templated: birthplace-of-author",
     "wd_birthplace_stratified": "Templated: birthplace-of-author (factorial)",
 }
+
+# Per-dataset single-hop legend labels: (acc_A label, acc_B label). The two hops
+# are dataset-specific (advisor vs. birthplace second hop), so the accuracy figure
+# must name them from here rather than hardcoding one dataset's wording.
+_ADVISOR_HOPS = ("acc_A (work→author)", "acc_B (author→advisor)")
+_BIRTHPLACE_HOPS = ("acc_A (work→author)", "acc_B (author→birthplace)")
+HOP_LABELS = {
+    "wd_advisor": _ADVISOR_HOPS,
+    "wd_advisor_stratified": _ADVISOR_HOPS,
+    "wd_birthplace": _BIRTHPLACE_HOPS,
+    "wd_birthplace_stratified": _BIRTHPLACE_HOPS,
+}
+DEFAULT_HOPS = ("acc_A (hop A)", "acc_B (hop B)")
