@@ -233,3 +233,6 @@ __marimo__/
 .claude/
 CLAUDE.md
 docs/
+# --- BrowseComp: decrypted plaintext is a contamination hazard, never commit it ---
+/data/items_browsecomp*.jsonl
+/data/results/*/browsecomp*/
