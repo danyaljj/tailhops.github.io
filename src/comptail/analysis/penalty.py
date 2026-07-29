@@ -1,14 +1,6 @@
-"""The compositional penalty — the study's central quantity.
-
-    penalty = 2-hop accuracy - (acc_A * acc_B)
-
-`acc_A * acc_B` is the accuracy you'd expect if the only thing that mattered was
-independently knowing each sub-fact. The penalty is the drop *beyond* that: the
-model has both pieces but still can't chain them. Pure functions — no I/O.
-
-Aggregate form (over a group of items):
-    penalty = mean(correct_2hop) - mean(correct_a) * mean(correct_b)
-Per-item form uses booleans (0/1) and is what feeds a regression.
+"""The compositional penalty — ``2-hop accuracy - (acc_A * acc_B)``, the drop beyond what
+independently
+knowing each sub-fact predicts.
 """
 
 from __future__ import annotations
@@ -18,8 +10,7 @@ from dataclasses import dataclass
 
 
 def item_penalty(correct_2hop: bool, correct_a: bool, correct_b: bool) -> float:
-    """Per-item penalty in [-1, 1]. Negative means the item beat the independent
-    baseline (composed better than knowing the parts predicts)."""
+    """Per-item penalty in [-1, 1], where negative means the item beat the independent baseline."""
     return float(correct_2hop) - (float(correct_a) * float(correct_b))
 
 
@@ -40,9 +31,10 @@ class PenaltyStats:
 
     @property
     def has_headroom(self) -> bool:
-        """Whether the penalty can even move here. Near-collapsed single-hop
-        accuracy leaves no room — the H2(b) caveat. Groups failing this should be
-        flagged, not silently interpreted."""
+        """Whether the penalty can even move here, since near-collapsed single-hop accuracy leaves
+        no
+        room.
+        """
         return self.expected_independent > 0.1
 
 

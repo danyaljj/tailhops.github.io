@@ -7,7 +7,7 @@ import pandas as pd
 from comptail.analysis.join import load_merged
 
 
-def _write_fixture(data_dir, ds="2wiki"):
+def _write_fixture(data_dir, ds="wd_birthplace"):
     # 8 items spanning a range of f_answer / f_head so the p25/p75 masks are nonempty.
     rows = []
     for i in range(8):
@@ -15,7 +15,7 @@ def _write_fixture(data_dir, ds="2wiki"):
             {
                 "item_id": f"x-{i}",
                 "dataset": ds,
-                "reasoning_type": "compositional",
+                "reasoning_type": "2hop_template",
                 "head": f"h{i}",
                 "bridge": f"b{i}",
                 "answer": f"a{i}",
@@ -23,8 +23,6 @@ def _write_fixture(data_dir, ds="2wiki"):
                 "f_bridge": 500,
                 "f_answer": 10 ** (i % 4 + 1),  # 10,100,1000,10000 repeating
                 "min_path_freq": 10,
-                "cooc_head_bridge": 1,
-                "cooc_bridge_answer": 1,
             }
         )
     pd.DataFrame(rows).to_csv(data_dir / f"freq_table_{ds}.csv", index=False)
@@ -45,7 +43,7 @@ def _write_fixture(data_dir, ds="2wiki"):
 
 def test_load_merged_adds_penalty_and_masks(tmp_path):
     _write_fixture(tmp_path)
-    df = load_merged("2wiki", data_dir=tmp_path)
+    df = load_merged("wd_birthplace", data_dir=tmp_path)
 
     assert len(df) == 8
     assert {"penalty", "is_longtail", "is_dense"} <= set(df.columns)

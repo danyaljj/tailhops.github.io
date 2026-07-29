@@ -1,26 +1,18 @@
-"""Factorial scenario stratification over the three popularity axes.
-
-The thesis needs to separate *which* entity's rareness drives an accuracy
-discount — head, bridge, or answer. A single 1-D balance on ``pv_answer`` can't:
-if the head never varies you can never tell an answer effect from a head effect.
-So instead of *balancing*, we build a **2x2x2 factorial**: each of
-``pv_head / pv_bridge / pv_answer`` is split into two levels (``tail`` vs
-``dense``) and every item lands in one of **8 scenario cells** — from all-tail
-``ttt`` to all-dense ``ddd``. Sampling ~uniformly across the occupied cells gives
-each entity role coverage at both tail and dense while decorrelating the axes as
-far as the natural pool allows, so a multi-axis regression (``analysis/stats.py``)
-can attribute the discount.
-
-This is a **post-freq** selection step (mirrors ``filter_longtail.py``): it reads
-only the pageview axes, never the eval outcome, so the rareness/outcome
-instruments stay separate. Pure and deterministic (fixed ``seed``), unit-testable
-without I/O.
+"""2x2x2 factorial stratification over the three popularity axes, so a multi-axis regression can
+attribute the accuracy discount to head, bridge, or answer; reads only the pageview axes, never the
+eval outcome.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+
+from comptail.config import DATA_DIR
 
 # The three popularity axes and the two per-axis levels of the factorial.
 AXES = ("pv_head", "pv_bridge", "pv_answer")
@@ -30,12 +22,8 @@ _AXIS_CODE = {"pv_head": "h", "pv_bridge": "b", "pv_answer": "a"}
 
 
 def split_levels(values: np.ndarray, threshold: float | None = None) -> np.ndarray:
-    """Binary popularity level per value: ``dense`` if ``>= threshold`` else ``tail``.
-
-    The default ``threshold`` is the median of the values, so the split is
-    balanced *marginally* on this axis (the joint cells may still be uneven where
-    the axes correlate — that's what the scenario counts report). A split is made
-    on the raw counts; being monotonic it is identical to splitting ``log`` counts.
+    """Binary popularity level per value: ``dense`` if ``>= threshold`` else ``tail`` (default: the
+    median).
     """
     v = values.astype(float)
     if threshold is None:
@@ -44,9 +32,8 @@ def split_levels(values: np.ndarray, threshold: float | None = None) -> np.ndarr
 
 
 def _scenario_code(levels: dict[str, str]) -> str:
-    """``{pv_head:'tail', pv_bridge:'dense', pv_answer:'tail'}`` -> ``'tdt'``.
-
-    Three letters in head/bridge/answer order, each ``t`` (tail) or ``d`` (dense).
+    """``{pv_head:'tail', pv_bridge:'dense', pv_answer:'tail'}`` -> ``'tdt'``, in head/bridge/answer
+    order.
     """
     return "".join(levels[ax][0] for ax in AXES)
 
@@ -56,11 +43,8 @@ def assign_scenarios(
     axes: tuple[str, ...] = AXES,
     thresholds: dict[str, float] | None = None,
 ) -> pd.DataFrame:
-    """Tag each row with its per-axis level columns and a ``scenario`` cell id.
-
-    Adds ``lvl_head/lvl_bridge/lvl_answer`` (``tail``/``dense``) and ``scenario``
-    (a 3-letter code like ``tdt``). ``thresholds`` overrides the per-axis median
-    split (e.g. a fixed pageview cut); missing axes fall back to the median.
+    """Tag each row with ``lvl_head``/``lvl_bridge``/``lvl_answer`` and a 3-letter ``scenario`` cell
+    id.
     """
     thresholds = thresholds or {}
     out = df.copy()
@@ -92,10 +76,9 @@ def all_scenarios(axes: tuple[str, ...] = AXES) -> list[str]:
 def axis_correlations(
     df: pd.DataFrame, axes: tuple[str, ...] = AXES
 ) -> pd.DataFrame:
-    """Pairwise Pearson correlation of ``log10`` popularity across the axes.
-
-    High off-diagonal values warn that the axes are hard to separate (e.g. famous
-    works skew toward famous authors), so a scenario cell may be under-populated.
+    """Pairwise Pearson correlation of ``log10`` popularity across the axes, where high off-
+    diagonals
+    warn of under-populated cells.
     """
     logs = {ax: np.log10(np.maximum(df[ax].to_numpy(float), 1.0)) for ax in axes}
     return pd.DataFrame(logs).corr()
@@ -109,12 +92,8 @@ def stratified_sample(
     target: int | None = None,
     seed: int = 0,
 ) -> pd.DataFrame:
-    """Sample ~uniformly across the scenario cells (equal n per occupied cell).
-
-    ``per_cell`` caps each cell; if unset it is derived from ``target`` split over
-    the ``2**len(axes)`` cells (default ``target`` gives all rows when neither is
-    set). A cell with fewer rows contributes all of them. The returned frame keeps
-    the ``lvl_*`` / ``scenario`` columns; row order is by scenario then original.
+    """Sample ~uniformly across the scenario cells, capped at ``per_cell`` (or ``target`` split over
+    the cells).
     """
     tagged = assign_scenarios(df, axes=axes, thresholds=thresholds)
     n_cells = 2 ** len(axes)
@@ -125,3 +104,70 @@ def stratified_sample(
         for _, grp in tagged.groupby("scenario", sort=True)
     ]
     return pd.concat(parts) if parts else tagged.iloc[:0]
+
+
+# --- CLI -----------------------------------------------------------------------
+def _print_cells(label: str, df: pd.DataFrame) -> None:
+    counts = scenario_counts(df)
+    bars = "  ".join(f"{code}:{counts[code]}" for code in all_scenarios())
+    print(f"  {label:7s} (h,b,a  t=tail d=dense): {bars}")
+
+
+def stratify(
+    dataset: str, per_cell: int | None, target: int, seed: int, balance: bool = False
+) -> None:
+    data = Path(DATA_DIR)
+    freq = pd.read_parquet(data / f"freq_table_{dataset}.parquet")
+
+    corr = axis_correlations(freq)
+    tagged = assign_scenarios(freq)
+    # --balance picks the largest per_cell that still yields a fully orthogonal design.
+    if balance:
+        per_cell = min(scenario_counts(tagged).values())
+
+    print(f"[{dataset}] pool n={len(freq)}; factorial on pv_head x pv_bridge x pv_answer "
+          f"(per_cell={per_cell or target // 8}{' [balanced to smallest cell]' if balance else ''}"
+          f", seed={seed})")
+    print("  log-popularity axis correlations (want low off-diagonal):")
+    print("    " + corr.round(2).to_string().replace("\n", "\n    "))
+    _print_cells("before", tagged)
+
+    kept = stratified_sample(freq, per_cell=per_cell, target=target, seed=seed)
+    _print_cells("after", kept)
+
+    kept.to_parquet(data / f"freq_table_{dataset}_stratified.parquet", index=False)
+    kept.to_csv(data / f"freq_table_{dataset}_stratified.csv", index=False)
+
+    keep_ids = set(kept.item_id)
+    src = data / f"items_{dataset}.jsonl"
+    out = data / f"items_{dataset}_stratified.jsonl"
+    n_written = 0
+    with src.open() as fin, out.open("w") as fout:
+        for line in fin:
+            if line.strip() and json.loads(line)["item_id"] in keep_ids:
+                fout.write(line)
+                n_written += 1
+
+    print(f"[{dataset}] kept {len(kept)}/{len(freq)} -> {out.name} "
+          f"(items_written={n_written})")
+    if n_written != len(kept):
+        print(f"  WARNING: {len(kept) - n_written} kept ids missing from {src.name}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--dataset", default="wd_birthplace")
+    ap.add_argument("--per-cell", type=int, default=None,
+                    help="cap rows per scenario cell (default: target // 8)")
+    ap.add_argument("--target", type=int, default=2000, help="total target when --per-cell unset")
+    ap.add_argument("--balance", action="store_true",
+                    help="set per_cell to the smallest occupied cell -> a fully "
+                         "orthogonal design at the max size the pool supports "
+                         "(overrides --per-cell / --target)")
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    stratify(args.dataset, args.per_cell, args.target, args.seed, balance=args.balance)
+
+
+if __name__ == "__main__":
+    main()

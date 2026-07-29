@@ -21,9 +21,8 @@ def test_ols_recovers_known_coefficients():
 
 
 def test_popularity_regression_isolates_answer_axis():
-    # Outcome depends ONLY on log pv_answer; head/bridge are pure noise. The
-    # regression must load the effect onto pv_answer, not the correlated-by-chance
-    # head/bridge axes.
+    # Outcome depends ONLY on log pv_answer, so the regression must load the effect there
+    # rather than onto the correlated-by-chance noise axes.
     rng = np.random.RandomState(1)
     n = 1000
     df = pd.DataFrame({
