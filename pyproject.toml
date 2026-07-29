@@ -18,6 +18,7 @@ dependencies = [
     "vllm>=0.5",            # throughput + token logprobs for the calibration diagnostic
     "openai>=1.40",         # OpenAI-compatible API-gateway backend (reasoning_effort)
     "python-dotenv>=1.0",   # load the gateway key/base-URL from .env
+    "ddgs>=9.0",            # default web-search provider for the agentic retrieval condition
 ]
 
 [project.optional-dependencies]

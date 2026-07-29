@@ -78,6 +78,22 @@ GATEWAY_USER_AGENT = os.environ.get("COMPTAIL_GATEWAY_USER_AGENT", "comptail/0.1
 GATEWAY_REASONING_SUMMARY = os.environ.get("COMPTAIL_GATEWAY_REASONING_SUMMARY", "detailed")
 GATEWAY_MODEL = os.environ.get("GATEWAY_MODEL", "openai/gpt-5.2")
 
+# --- web search tool (the agentic retrieval condition) -----------------------
+# Search runs through the `ddgs` library, so there is no key, endpoint, or server to configure.
+SEARCH_TOP_K = int(os.environ.get("COMPTAIL_SEARCH_TOP_K", "5"))
+SEARCH_TIMEOUT_S = float(os.environ.get("COMPTAIL_SEARCH_TIMEOUT", "30"))
+# Held under a shared lock, so this is the aggregate pace across the loop's threads.
+SEARCH_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_SEARCH_MIN_INTERVAL", "0.2"))
+# Hard turn cap per episode, bounding the loop independently of the thinking budget.
+SEARCH_MAX_TURNS = int(os.environ.get("COMPTAIL_SEARCH_MAX_TURNS", "32"))
+# Live-call ceiling per process, a runaway-loop backstop rather than a paid quota.
+SEARCH_DAILY_CAP = int(os.environ.get("COMPTAIL_SEARCH_DAILY_CAP", "2000000"))
+DDGS_REGION = os.environ.get("COMPTAIL_DDGS_REGION", "wt-wt")
+# An explicit pool, never "auto", which front-loads wikipedia and grokipedia (see CLAUDE.md).
+DDGS_BACKEND = os.environ.get(
+    "COMPTAIL_DDGS_BACKEND", "yandex,yahoo,startpage,mojeek,duckduckgo,brave,google"
+)
+
 # --- alias expansion (English Wikipedia) -------------------------------------
 # Aliases come from English-Wikipedia redirects, so the rareness axis is not skewed
 # by the one surface form the dataset happens to use.
