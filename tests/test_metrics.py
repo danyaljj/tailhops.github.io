@@ -17,24 +17,20 @@ def test_min_path_freq_picks_rarest():
 
 
 def test_pmi_positive_when_cooccur_above_chance():
-    # x and y each appear 100 times; independence would predict ~0.01 co-occur,
-    # observing 100 co-occurrences => strongly positive PMI.
+    # Independence would predict ~0.01 co-occurrences, so observing 100 => strongly positive PMI.
     val = pmi(count_x=100, count_y=100, count_xy=100, corpus_size=1_000_000)
     assert val > 0
 
 
 def test_pmi_negative_when_common_entities_never_cooccur():
-    # For COMMON entities, independence predicts many co-occurrences, so observing
-    # zero is strong evidence of a rare/absent link => negative PMI.
+    # For COMMON entities independence predicts many co-occurrences, so zero => negative PMI.
     val = pmi(count_x=10_000, count_y=10_000, count_xy=0, corpus_size=1_000_000)
     assert val < 0
 
 
 def test_pmi_smoothing_dominates_for_rare_entities():
-    # Documented caveat: for RARE entities the expected co-occurrence under
-    # independence is << 1, so the additive-smoothing pseudo-count looks like
-    # enrichment and PMI is NOT negative even at zero co-occurrence. The
-    # association axis must account for this when scoring the deep tail.
+    # Documented caveat: for RARE entities the smoothing pseudo-count reads as enrichment,
+    # so PMI is NOT negative even at zero co-occurrence.
     val = pmi(count_x=100, count_y=100, count_xy=0, corpus_size=1_000_000)
     assert val > 0
 

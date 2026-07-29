@@ -1,18 +1,11 @@
-"""Pageview-table builder: TwoHopItem -> Wikipedia pageviews -> one table row.
-
-The pageview analogue of :mod:`comptail.freq.table`. It streams rows to CSV as
-they complete (same resumable-checkpoint property, so an interrupted build
-resumes from the on-disk pageviews cache) and materializes a parquet at the end.
-
-The output keeps the same join contract as the infini-gram table — ``item_id``
-key plus ``f_head/f_bridge/f_answer`` and ``min_path_freq`` — but those values are
-**pageviews**, not corpus counts, and explicit ``pv_*`` columns record that
-provenance. Filling ``f_*`` too means the existing ``analysis.join`` /
-``filter_longtail`` code works unchanged on this dataset.
+"""Pageview-table builder: TwoHopItem -> Wikipedia pageviews -> one resumable CSV row per item, plus
+a
+parquet.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 from collections.abc import Iterable
 from pathlib import Path
@@ -21,16 +14,25 @@ from typing import Protocol
 import pandas as pd
 from tqdm import tqdm
 
+from comptail.config import DATA_DIR
+from comptail.data.dataset import load_items
 from comptail.data.schema import Entity, TwoHopItem
-from comptail.freq.table import done_item_ids
+from comptail.freq.pageviews import PageviewsClient
 
 FIELDNAMES = [
     "item_id", "dataset", "reasoning_type", "head", "bridge", "answer",
     "pv_head", "pv_bridge", "pv_answer",
-    # mirrored into the infini-gram column names so downstream join/filter code
-    # (which reads f_answer / f_head) works with pageviews unchanged.
+    # mirrored into generic f_* names so downstream join/filter code reads pageviews unchanged.
     "f_head", "f_bridge", "f_answer", "min_path_freq",
 ]
+
+
+def done_item_ids(csv_path: Path) -> set[str]:
+    """The ``item_id``s already written to the checkpoint CSV (empty if none)."""
+    if not csv_path.exists():
+        return set()
+    with csv_path.open(newline="") as fh:
+        return {row["item_id"] for row in csv.DictReader(fh) if row.get("item_id")}
 
 
 class _ViewsClient(Protocol):
@@ -66,11 +68,9 @@ def build_table(
     *,
     fresh: bool = False,
 ) -> pd.DataFrame:
-    """Build/extend a pageview table, appending each row to CSV as it completes.
-
-    Skips ``item_id``s already present so an interrupted build resumes; writes the
-    parquet from the full CSV once the pass completes. ``fresh=True`` discards any
-    existing table first.
+    """Build/extend a pageview table, appending rows to CSV as they complete and skipping ones
+    already
+    present.
     """
     csv_path = out_base.with_suffix(".csv")
     parquet_path = out_base.with_suffix(".parquet")
@@ -94,3 +94,47 @@ def build_table(
     df = pd.read_csv(csv_path)
     df.to_parquet(parquet_path)
     return df
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--dataset", default="wd_advisor")
+    ap.add_argument("--limit", type=int, default=None, help="cap items (default: all)")
+    ap.add_argument(
+        "--fresh", action="store_true", help="discard any existing table and rebuild"
+    )
+    args = ap.parse_args()
+
+    items_path = DATA_DIR / f"items_{args.dataset}.jsonl"
+    if not items_path.exists():
+        raise SystemExit(
+            f"{items_path} not found — run `python -m comptail.data.templated` first."
+        )
+    items = load_items(items_path)
+    if args.limit is not None:
+        items = items[: args.limit]
+    print(f"[{args.dataset}] read {len(items)} frozen items <- {items_path}")
+
+    out_base = DATA_DIR / f"freq_table_{args.dataset}"
+    if not args.fresh:
+        n_done = len(done_item_ids(out_base.with_suffix(".csv")))
+        if n_done:
+            print(f"[{args.dataset}] resuming: {n_done} rows already present, skipping them")
+
+    client = PageviewsClient()
+    try:
+        df = build_table(items, out_base, client, fresh=args.fresh)
+    finally:
+        client.close()
+
+    print(f"[{args.dataset}] wrote {len(df)} rows -> {out_base}.(parquet|csv)")
+    print(
+        df[["answer", "pv_answer", "pv_bridge", "pv_head"]]
+        .sort_values("pv_answer")
+        .head(10)
+        .to_string(index=False)
+    )
+
+
+if __name__ == "__main__":
+    main()

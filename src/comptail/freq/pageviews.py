@@ -1,16 +1,6 @@
-"""Wikimedia REST pageviews client, cache-first — the popularity instrument.
-
-For the templated ``wd_advisor`` dataset the rareness axis is Wikipedia page
-*popularity* (a reproducible proxy for pretraining exposure), not the literal
-Dolma frequency the infini-gram path measures. This wraps the one query needed:
-
-  * ``views(title)`` -> summed monthly pageviews of an article over a fixed
-    month window (``config.PAGEVIEWS_START`` .. ``PAGEVIEWS_END``).
-
-Keyed on the exact English-Wikipedia page title (``Entity.wiki_title``, e.g.
-``"Mercury (element)"``). Every response is cached on disk, so a second pass over
-the same entities makes zero network calls. A 404 (no traffic / title unknown in
-the window) is a legitimate *zero*, not an error.
+"""Cache-first Wikimedia REST pageviews client — the popularity instrument, keyed on exact enwiki
+page
+title.
 """
 
 from __future__ import annotations
@@ -71,8 +61,7 @@ class PageviewsClient:
         self.api_url = api_url.rstrip("/")
         self.access = access
         self.agent = agent
-        # Separate cache file from infini-gram; the "index" slot records the
-        # window+project so a re-parameterised window doesn't collide.
+        # The "index" slot records window+project so a re-parameterised window doesn't collide.
         self.cache = cache if cache is not None else CountCache(CACHE_DIR / "pageviews.sqlite")
         self.timeout_s = timeout_s
         self.min_interval_s = min_interval_s
@@ -85,11 +74,9 @@ class PageviewsClient:
         return f"pageviews|{self.project}|{self.access}|{self.agent}|{self.start}-{self.end}"
 
     def _build_url(self, title: str) -> str:
-        # REST wants underscores for spaces and every other reserved char
-        # percent-encoded (safe='' so '/' in titles is encoded too).
+        # REST wants underscores for spaces and every reserved char percent-encoded.
         encoded = urllib.parse.quote(title.replace(" ", "_"), safe="")
-        # Month bounds as YYYYMMDD; monthly datapoints are timestamped at the 1st,
-        # so a [start-01, end-01] range is inclusive of both boundary months.
+        # Monthly datapoints are timestamped at the 1st, so [start-01, end-01] is inclusive.
         return (
             f"{self.api_url}/{self.project}/{self.access}/{self.agent}/"
             f"{encoded}/monthly/{self.start}01/{self.end}01"
@@ -128,10 +115,7 @@ class PageviewsClient:
         last_status = 0
         for attempt in range(_MAX_RETRIES + 1):
             self._throttle()
-            # Transport errors (dropped connection, read timeout, chunked-encoding
-            # break) aren't HTTP statuses but ARE transient over a long build — a
-            # single blip would otherwise kill a multi-thousand-call pass. Treat
-            # them like a retryable status and back off.
+            # Transport errors aren't HTTP statuses but are transient, so retry them too.
             try:
                 resp = self._session.get(url, timeout=self.timeout_s)
             except requests.exceptions.RequestException:

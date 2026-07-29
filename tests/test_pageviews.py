@@ -1,8 +1,5 @@
-"""Offline unit tests for the Wikimedia pageviews client (no network).
-
-The pure URL/parse helpers are tested directly; the cache-first path is exercised
-by pre-seeding the cache and giving the client a session that would explode on any
-live call — proving reruns never touch the network.
+"""Offline unit tests for the Wikimedia pageviews client, proving via a pre-seeded cache and an
+exploding session that reruns never touch the network.
 """
 
 import pytest

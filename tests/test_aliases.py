@@ -1,7 +1,5 @@
-"""Offline unit tests for English-Wikipedia alias expansion.
-
-Network is injected via a stub `fetch` callable so the default suite stays
-offline; the one real end-to-end lookup is marked `network`.
+"""Offline unit tests for English-Wikipedia alias expansion, with network injected via a stub
+`fetch`.
 """
 
 import pytest

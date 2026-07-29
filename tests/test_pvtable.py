@@ -20,7 +20,7 @@ class FakeViews:
 def _item(iid: str) -> TwoHopItem:
     return TwoHopItem(
         item_id=iid,
-        dataset="wd_advisor",
+        dataset="wd_birthplace",
         question="q?",
         head=Entity(name=f"H{iid}"),
         bridge=Entity(name=f"B{iid}"),

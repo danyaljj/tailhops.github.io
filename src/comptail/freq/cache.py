@@ -1,8 +1,5 @@
-"""On-disk cache for infini-gram responses.
-
-Counts are deterministic for a fixed (index, query), so caching makes reruns
-free and sidesteps rate limits. Backed by a single SQLite file — no server, safe
-for concurrent reads, good enough for the query volumes here.
+"""On-disk SQLite cache for count/popularity API responses, so reruns are free and stay under rate
+limits.
 """
 
 from __future__ import annotations
@@ -17,7 +14,7 @@ from comptail.config import CACHE_DIR
 
 class CountCache:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or (CACHE_DIR / "infinigram.sqlite")
+        self.path = path or (CACHE_DIR / "counts.sqlite")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.path))
         self._conn.execute(

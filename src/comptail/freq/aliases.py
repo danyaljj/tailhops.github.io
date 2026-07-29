@@ -1,25 +1,5 @@
-"""Entity alias expansion via English Wikipedia redirects.
-
-Aliases feed the surface-form OR-expansion in `infinigram.count_surface_forms`,
-so an entity's frequency reflects every way it is written, not just the one
-surface form the benchmark happens to use. Under-counting the tail here would
-bias the rareness axis, so this matters more than it looks.
-
-Why Wikipedia redirects (not Wikidata aliases): a single English-Wikipedia query
-(`prop=redirects`) resolves the name to its canonical page and returns every
-redirect title — the real ways editors write the entity ("Obama", "Barack H.
-Obama", "44th President of the United States", …) — a richer surface-form set
-than Wikidata's `aliases` field. `pageprops.wikibase_item` gives the Wikidata QID
-for the record, and `redirects=1` resolves an input that is itself a redirect.
-
-Design notes:
-  * **Fail-soft**: any network/HTTP error returns the entity unchanged (empty
-    aliases) rather than raising, so a build over thousands of entities never
-    dies on one bad lookup. A negative result (missing page / disambiguation)
-    is cached so we don't re-query it.
-  * On-disk SQLite cache keyed by normalized name makes dataset rebuilds free
-    and rate-limit-safe. Kept separate from `freq.cache.CountCache`, whose keys
-    carry infini-gram-count semantics.
+"""Cached, fail-soft entity alias expansion via English Wikipedia redirects, so the rareness axis is
+not biased by one surface form.
 """
 
 from __future__ import annotations
@@ -43,8 +23,7 @@ from comptail.config import (
 )
 from comptail.data.schema import Entity
 
-# Wikimedia throttles bursts with 429; a full build fires ~10^4 lookups, so retry
-# transient rejections with backoff. (Persistent failures still fail-soft.)
+# Wikimedia throttles bursts, so retry transient rejections with backoff.
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 _MAX_RETRIES = 4
 
@@ -91,11 +70,8 @@ class AliasCache:
 
 
 def _parse_wiki_page(payload: dict) -> dict:
-    """Canonical title + incoming redirects + QID from a `query` response.
-
-    Returns `{"qid": str|None, "aliases": [canonical, *redirects]}` on a real
-    article, or `{}` for a missing page or a disambiguation page (which must not
-    contribute surface forms — its redirects are unrelated senses of the word).
+    """Canonical title + incoming redirects + QID from a `query` response, or `{}` for a missing or
+    disambiguation page.
     """
     pages = (payload.get("query") or {}).get("pages")
     if not pages:
@@ -123,12 +99,8 @@ def _parse_wiki_page(payload: dict) -> dict:
 
 
 class AliasExpander:
-    """Resolve entities to their English-Wikipedia surface forms, cached + fail-soft.
-
-    `fetch` is injectable for offline testing; the default hits Wikipedia. It maps
-    a name to `{"qid": str|None, "aliases": list[str]}` on a match, `{}` when the
-    page is missing/ambiguous, and *raises* on network/HTTP error (so the error
-    is not negatively cached).
+    """Resolve entities to their English-Wikipedia surface forms, cached + fail-soft, with an
+    injectable `fetch`.
     """
 
     def __init__(
@@ -146,8 +118,7 @@ class AliasExpander:
         self.timeout_s = timeout_s
         self.max_aliases = max_aliases
         self._session = session or requests.Session()
-        # Session ships a default "python-requests/..." UA that Wikimedia 403s;
-        # setdefault would keep it, so assign unconditionally.
+        # Assigned unconditionally because Wikimedia 403s the default requests UA.
         self._session.headers["User-Agent"] = WIKIPEDIA_USER_AGENT
         self._fetch = fetch or self._wiki_lookup
         self.hits = 0
@@ -207,10 +178,8 @@ class AliasExpander:
 
 
 def expand_aliases(entity: Entity, expander: AliasExpander | None = None) -> Entity:
-    """Return a copy of `entity` with `.aliases` populated from English Wikipedia.
-
-    Convenience wrapper around `AliasExpander`. For bulk work (the build scripts)
-    construct one `AliasExpander` and reuse it so the session + cache persist.
+    """Return a copy of `entity` with `.aliases` populated from English Wikipedia (reuse one
+    `AliasExpander` for bulk work).
     """
     exp = expander or AliasExpander()
     return exp.expand(entity)

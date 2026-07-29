@@ -1,7 +1,5 @@
-"""Frequency-derived metrics: min_path_freq and PMI-style association.
-
-Pure functions over counts — no I/O, fully unit-tested offline. These define the
-independent-variable columns the analysis regresses against.
+"""Frequency-derived metrics — min_path_freq and PMI-style association, as pure functions over
+counts.
 """
 
 from __future__ import annotations
@@ -39,22 +37,9 @@ def pmi(
     *,
     smoothing: float = 1.0,
 ) -> float:
-    """Pointwise mutual information (log2) of two entities co-occurring.
-
-    High individual freq + low PMI = the model plausibly knows both entities but
-    the *link* between them is rare — exactly the H2(a) regime. Smoothing keeps
-    zero-co-occurrence pairs finite (they map to a strongly negative PMI).
-
-    corpus_size is the token/document count used to turn raw counts into
-    probabilities; use a single consistent unit (e.g. the index's document count)
-    across all calls so PMI values are comparable.
-
-    CAVEAT (matters for the deep tail): additive smoothing behaves very
-    differently by frequency regime. For *common* entities, independence predicts
-    many co-occurrences, so zero co-occurrence yields strongly negative PMI. For
-    *rare* entities the expected co-occurrence is << 1, so the pseudo-count itself
-    reads as enrichment and PMI is NOT negative at zero co-occurrence. Revisit the
-    smoothing / association definition when scoring the rarest bridges (H2a/b).
+    """Pointwise mutual information (log2) of two entities co-occurring; note that additive
+    smoothing is frequency-regime-sensitive, so zero co-occurrence is NOT negative PMI for rare
+    entities (see the tests below).
     """
     if corpus_size <= 0:
         raise ValueError("corpus_size must be positive")
@@ -70,8 +55,9 @@ def association(
     count_xy: int,
     corpus_size: int,
 ) -> float:
-    """`assoc(x, y)` used throughout the plan. Currently PMI; isolated here so the
-    association definition can evolve (e.g. normalized PMI) without touching callers."""
+    """`assoc(x, y)` — currently PMI, isolated here so the definition can evolve without touching
+    callers.
+    """
     return pmi(count_x, count_y, count_xy, corpus_size)
 
 
