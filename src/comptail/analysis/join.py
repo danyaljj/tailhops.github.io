@@ -1,13 +1,5 @@
-"""The join: frequency features (from `freq`) meet item results (from `eval`).
-
-This is the ONLY module that touches both instruments (the architectural rule);
-it imports neither `freq` nor `eval` internals — just reads their frozen on-disk
-artifacts (`freq_table_{ds}.csv`, `results_{ds}.jsonl`) and merges them on
-`item_id`. Everything downstream (stats, plots) sits on the returned dataframe.
-
-Adds the per-item compositional `penalty` and the long-tail / dense answer masks
-(the same percentile convention as `scripts/filter_longtail.py`) so figures can
-split on them without re-deriving the thresholds.
+"""The join: the ONLY module touching both instruments, merging the frozen `freq` table and `eval`
+results on `item_id`.
 """
 
 from __future__ import annotations
@@ -19,29 +11,31 @@ import pandas as pd
 from comptail.analysis.penalty import item_penalty
 from comptail.config import DATA_DIR
 
-# Long-tail = rare answer at a common-enough head; dense = the common-answer
-# mirror. Percentiles are per-dataset over the merged population.
+# Long-tail = rare answer at a common-enough head; dense is the common-answer mirror.
 _Q_LOW = 0.25
 _Q_HIGH = 0.75
 
 
-def load_merged(dataset: str, data_dir: str | Path = DATA_DIR) -> pd.DataFrame:
-    """Merge the frozen frequency table and eval results for one dataset.
-
-    Returns one row per evaluated item with the frequency columns
-    (`f_head, f_bridge, f_answer, min_path_freq, ...`), the correctness booleans
-    (`correct_2hop, correct_a, correct_b, conf_2hop`), the per-item `penalty`,
-    and boolean masks `is_longtail` / `is_dense`.
+def load_merged(
+    dataset: str,
+    data_dir: str | Path = DATA_DIR,
+    results_path: str | Path | None = None,
+) -> pd.DataFrame:
+    """Merge the frozen frequency table and eval results into one row per evaluated item, plus
+    the per-item `penalty` and the `is_longtail` / `is_dense` masks.
     """
     data_dir = Path(data_dir)
+    if results_path is None:
+        results_path = data_dir / f"results_{dataset}.jsonl"
+    results_path = Path(results_path)
     freq = pd.read_csv(data_dir / f"freq_table_{dataset}.csv")
-    results = pd.read_json(data_dir / f"results_{dataset}.jsonl", lines=True)
+    results = pd.read_json(results_path, lines=True)
 
     df = freq.merge(results, on="item_id", how="inner", suffixes=("", "_res"))
     if df.empty:
         raise ValueError(
             f"no overlapping item_ids between freq_table_{dataset}.csv and "
-            f"results_{dataset}.jsonl — did the eval run write results?"
+            f"{results_path.name} — did the eval run write results?"
         )
 
     df["penalty"] = [
@@ -53,10 +47,7 @@ def load_merged(dataset: str, data_dir: str | Path = DATA_DIR) -> pd.DataFrame:
 
 
 def _longtail_dense(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
-    # For the templated dataset the rareness axis is Wikipedia pageviews; prefer
-    # the explicit pv_* columns when the pageview table supplied them, else fall
-    # back to the infini-gram f_* columns (the pageview table mirrors pv->f, so
-    # this is belt-and-suspenders and keeps the NL datasets unchanged).
+    # Prefer the explicit pv_* columns, falling back to the generic f_* mirror.
     answer = df.pv_answer if "pv_answer" in df.columns else df.f_answer
     head = df.pv_head if "pv_head" in df.columns else df.f_head
     ans_lo = answer.quantile(_Q_LOW)
