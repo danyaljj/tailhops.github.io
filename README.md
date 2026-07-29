@@ -8,9 +8,8 @@ that failure concentrates at the **bridge entity** (the intermediate entity a
 2-hop question never states and the model must recall on its own).
 
 This repo measures that with a strict anti-circularity rule: the *rareness* axis
-comes from literal pretraining-corpus counts (Dolma, via infini-gram) and the
-*failure* outcome comes from model accuracy (corpus-matched OLMo base models) —
-two different instruments.
+comes from Wikipedia pageviews (a reproducible proxy for pretraining exposure)
+and the *failure* outcome comes from model accuracy — two different instruments.
 
 ## Central quantity
 
@@ -25,11 +24,11 @@ this penalty grows as the bridge entity gets rarer.
 
 | Path | Role | Status |
 |---|---|---|
-| `src/comptail/data/` | Load 2WikiMultihopQA + MuSiQue into one `TwoHopItem` schema | working |
-| `src/comptail/freq/` | infini-gram counts, on-disk cache, PMI/association metrics | working (aliases: stub) |
+| `src/comptail/data/` | Build templated Wikidata 2-hop chains into one `TwoHopItem` schema | working |
+| `src/comptail/freq/` | Wikipedia pageviews, on-disk cache, PMI/association metrics | working (aliases: stub) |
 | `src/comptail/eval/` | OLMo backends + single/2-hop runner + answer scoring | interface + scoring; runner/backends stubbed |
 | `src/comptail/analysis/` | Compositional penalty, Spearman/regression, figures | penalty working; stats/plots stubbed |
-| `scripts/build_freq_table.py` | Thin end-to-end slice: items → frequencies → table | runnable |
+| `comptail.freq.pvtable` | Thin end-to-end slice: items → pageviews → table | runnable |
 
 ## Quickstart
 
@@ -41,7 +40,7 @@ conda env create -f environment.yml   # step 1: env + scientific base + uv
 conda activate comptail
 uv pip install -e '.[dev]'            # step 2: fast install of the rest (HF/torch/vllm)
 pytest                                # offline unit tests (no network)
-python scripts/build_freq_table.py --dataset 2wiki --limit 50
+python -m comptail.freq.pvtable --dataset wd_birthplace --limit 50
 ```
 
 All deps — including the heavy `datasets`/`transformers`/`torch`/`vllm` — live in
