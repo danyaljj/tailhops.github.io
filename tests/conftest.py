@@ -1,11 +1,5 @@
-"""Keep the default test suite offline.
-
-Tests marked `network` (HF Hub / infini-gram / Wikipedia) or `model` (needs a
-downloaded model) are skipped unless explicitly opted in, so `pytest` runs pure
-and offline by default. Opt in with the flags or the env vars:
-
-    pytest --run-network            # or COMPTAIL_RUN_NETWORK=1
-    pytest --run-model              # or COMPTAIL_RUN_MODEL=1
+"""Keep the default test suite offline by skipping `network` / `model` tests unless opted in via
+`--run-network` / `--run-model`.
 """
 
 import os

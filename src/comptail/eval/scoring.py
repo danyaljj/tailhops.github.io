@@ -1,11 +1,5 @@
-"""Answer matching: did the model's generation contain the gold answer.
-
-Uses alias-aware, normalized containment so a correct answer written a different
-way still counts (otherwise the tail looks artificially worse). Kept separate
-from the runner so the matching policy is a single, testable surface.
-
-STATUS: normalization implemented; alias-aware matching to extend once
-`freq.aliases` lands.
+"""Answer matching: alias-aware, normalized containment of the gold answer in the model's
+generation.
 """
 
 from __future__ import annotations
@@ -34,28 +28,51 @@ def is_correct(prediction: str, gold_surface_forms: Sequence[str]) -> bool:
     return False
 
 
-# A reasoning model emits a `<think>...</think>` trace before its answer; an
-# explicit `Answer:` marker is requested in the prompt. Matching against the raw
-# generation would score the scratchpad, so peel the trace + marker off first.
-_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+# Trace delimiters are model-specific (Qwen3 `<think>`, Gemma `<|channel>thought`) and
+# any closer is accepted regardless of which opener appeared, since the decoder may strip one side.
+_THINK_OPENERS = ("<think>", "<|channel>thought")
+_THINK_CLOSERS = ("</think>", "<channel|>")
 _ANSWER_RE = re.compile(r"(?:^|\n)\s*answer\s*[:\-]\s*(.+)", re.IGNORECASE)
 
 
-def extract_final_answer(text: str) -> str:
-    """Pull the final answer out of a (possibly reasoning) generation.
-
-    Order: (1) if the trace closed, everything after the last `</think>` is the
-    answer region; otherwise strip any complete trace and drop an *unclosed*
-    trailing `<think>` (thinking budget exhausted before an answer). (2) Prefer
-    the last explicit `Answer:` marker. (3) Fall back to the last non-empty line.
+def count_thinking_tokens(tokens: Sequence[str]) -> tuple[int, bool]:
+    """(tokens spent inside the reasoning trace, whether it closed), counting token *positions*
+    since the budget is a token count.
     """
-    if "</think>" in text:
-        text = text.rsplit("</think>", 1)[-1]
-    else:
-        text = _THINK_RE.sub(" ", text)
-        if "<think>" in text:
-            text = text.rsplit("<think>", 1)[-1]
-    text = text.strip()
+    acc = ""
+    for i, tok in enumerate(tokens):
+        acc += tok
+        if any(closer in acc for closer in _THINK_CLOSERS):
+            return i + 1, True
+    return len(tokens), False
+
+
+def has_closed_trace(text: str) -> bool:
+    """True if a reasoning trace closed, distinguishing "finished within budget" from a budget-
+    exhausted trace.
+    """
+    return any(closer in text for closer in _THINK_CLOSERS)
+
+
+def _strip_thinking(text: str) -> str:
+    """Remove the reasoning trace, keeping everything after the last closer or dropping an unclosed
+    opener.
+    """
+    ends = [text.rfind(c) + len(c) for c in _THINK_CLOSERS if c in text]
+    if ends:
+        return text[max(ends):]
+    for opener in _THINK_OPENERS:
+        if opener in text:
+            text = text.rsplit(opener, 1)[-1]
+    return text
+
+
+def extract_final_answer(text: str) -> str:
+    """Pull the final answer from a generation: strip the trace, prefer the last `Answer:` marker,
+    else
+    the last non-empty line.
+    """
+    text = _strip_thinking(text).strip()
     markers = list(_ANSWER_RE.finditer(text))
     if markers:
         return markers[-1].group(1).strip()

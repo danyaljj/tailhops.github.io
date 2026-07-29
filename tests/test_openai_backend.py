@@ -1,62 +1,92 @@
-"""Offline unit tests for the OpenAI-gateway backend and the eval output paths.
-
-No network: a fake ``openai`` module (the real one need not be installed) records
-the outgoing request and returns scripted content, so we can pin the message
-mapping, the reasoning params, the first-line truncation, and the empty-logprob
-behaviour without hitting a gateway.
+"""Offline unit tests for the OpenAI-gateway backend and the eval output paths, using a fake
+``openai``
+module that records requests and returns scripted content.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
+from comptail.config import OPEN_BOOK, model_tag, out_path_for
 from comptail.eval.model import OpenAIChatBackend
 from comptail.eval.runner import _mean_logprob
 
 
-class _FakeMessage:
-    def __init__(self, content):
-        self.content = content
+# --- minimal Responses-API shape the backend walks (output items + usage/status) --
+class _Text:
+    def __init__(self, text):
+        self.type = "output_text"
+        self.text = text
 
 
-class _FakeChoice:
-    def __init__(self, content):
-        self.message = _FakeMessage(content)
+class _MessageItem:
+    def __init__(self, text):
+        self.type = "message"
+        self.content = [_Text(text)]
+
+
+class _SummaryText:
+    def __init__(self, text):
+        self.type = "summary_text"
+        self.text = text
+
+
+class _ReasoningItem:
+    def __init__(self, summaries):
+        self.type = "reasoning"
+        self.summary = [_SummaryText(s) for s in summaries]
+
+
+class _Usage:
+    def __init__(self, reasoning_tokens):
+        self.output_tokens_details = types.SimpleNamespace(
+            reasoning_tokens=reasoning_tokens
+        )
 
 
 class _FakeResponse:
-    def __init__(self, content):
-        self.choices = [_FakeChoice(content)]
+    def __init__(self, content, *, summary=(), reasoning_tokens=None, status="completed",
+                 incomplete_reason=None):
+        output = []
+        if summary:
+            output.append(_ReasoningItem(list(summary)))
+        if content is not None:
+            output.append(_MessageItem(content))
+        self.output = output
+        self.usage = _Usage(reasoning_tokens) if reasoning_tokens is not None else None
+        self.status = status
+        self.incomplete_details = (
+            types.SimpleNamespace(reason=incomplete_reason) if incomplete_reason else None
+        )
 
 
 def _fake_openai_module() -> types.ModuleType:
-    """A stand-in `openai` module whose client records calls + returns scripted content."""
+    """A stand-in `openai` module whose client records `responses.create` calls and returns a
+    scripted
+    response.
+    """
     mod = types.ModuleType("openai")
     mod.CALLS = []  # type: ignore[attr-defined]
     mod.INIT_KWARGS = {}  # type: ignore[attr-defined]
     mod.RESPONSE_CONTENT = "James Cameron"  # type: ignore[attr-defined]
+    # extra _FakeResponse kwargs (summary, reasoning_tokens, status, ...)
+    mod.RESPONSE_KW = {}  # type: ignore[attr-defined]
 
-    class _Completions:
+    class _Responses:
         def create(self, **kwargs):
             mod.CALLS.append(kwargs)  # type: ignore[attr-defined]
             content = mod.RESPONSE_CONTENT  # type: ignore[attr-defined]
             if callable(content):
-                content = content(kwargs["messages"][0]["content"])
-            return _FakeResponse(content)
-
-    class _Chat:
-        def __init__(self):
-            self.completions = _Completions()
+                content = content(kwargs["input"])
+            return _FakeResponse(content, **mod.RESPONSE_KW)  # type: ignore[attr-defined]
 
     class OpenAI:
         def __init__(self, **kwargs):
             mod.INIT_KWARGS = kwargs  # type: ignore[attr-defined]
-            self.chat = _Chat()
+            self.responses = _Responses()
 
     mod.OpenAI = OpenAI  # type: ignore[attr-defined]
     return mod
@@ -89,9 +119,11 @@ def test_generate_maps_prompt_and_reasoning_params(fake_openai):
     assert gen.text == "James Cameron"
     call = fake_openai.CALLS[-1]
     assert call["model"] == "gpt-5-nano-2025-08-07"
-    assert call["messages"] == [{"role": "user", "content": prompt}]
-    assert call["reasoning_effort"] == "low"
-    assert call["max_completion_tokens"] == 1234
+    # A bare `input` string + reasoning{effort, summary}, with the cap as `max_output_tokens`.
+    assert call["input"] == prompt
+    assert call["reasoning"] == {"effort": "low", "summary": "detailed"}
+    assert call["max_output_tokens"] == 1234
+    assert "messages" not in call
     # Reasoning models reject a non-default temperature — we must not send one.
     assert "temperature" not in call
     # openai client wired with the gateway base_url + key.
@@ -127,6 +159,48 @@ def test_generate_many_preserves_order(fake_openai):
     assert [g.text for g in gens] == [f"a{i}" for i in range(10)]
 
 
+def test_generate_many_survives_a_failing_request(fake_openai):
+    # A transient failure on ONE request becomes an empty Generation rather than sinking the batch.
+    def _content(prompt):
+        if prompt.endswith("a3"):
+            raise RuntimeError("Error 1101: Worker threw exception")
+        return prompt.split(":")[-1].strip()
+
+    fake_openai.RESPONSE_CONTENT = _content
+    gens = _backend(concurrency=4).generate_many([f"Answer: a{i}" for i in range(6)])
+    texts = [g.text for g in gens]
+    assert texts[3] == ""  # the failing request -> empty, in its original slot
+    assert texts[:3] + texts[4:] == ["a0", "a1", "a2", "a4", "a5"]
+
+
+def test_captures_reasoning_summary_and_tokens(fake_openai):
+    # The reasoning summary and token count come back on the Generation.
+    fake_openai.RESPONSE_KW = {
+        "summary": ["The director is James Cameron.", "He was born in Kapuskasing."],
+        "reasoning_tokens": 128,
+    }
+    gen = _backend().generate("Question: q\nAnswer:")
+    assert gen.reasoning_summary == (
+        "The director is James Cameron.\n\nHe was born in Kapuskasing."
+    )
+    assert gen.n_reasoning_tokens == 128
+    assert gen.finish_reason == "stop"
+
+
+def test_truncated_reasoning_maps_to_length_finish_reason(fake_openai):
+    # Reasoning exhausting max_output_tokens must read out as finish_reason "length".
+    fake_openai.RESPONSE_CONTENT = None
+    fake_openai.RESPONSE_KW = {
+        "reasoning_tokens": 64,
+        "status": "incomplete",
+        "incomplete_reason": "max_output_tokens",
+    }
+    gen = _backend().generate("Question: q\nAnswer:")
+    assert gen.text == ""
+    assert gen.finish_reason == "length"
+    assert gen.n_reasoning_tokens == 64
+
+
 def test_missing_base_url_or_key_raises():
     with pytest.raises(ValueError, match="base_url"):
         OpenAIChatBackend(base_url=None, api_key="k")
@@ -134,35 +208,59 @@ def test_missing_base_url_or_key_raises():
         OpenAIChatBackend(base_url="https://gw/v1", api_key=None)
 
 
-# --- output-path plumbing in scripts/run_eval.py -----------------------------
-
-_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_eval.py"
-
-
-def _load_run_eval():
-    spec = importlib.util.spec_from_file_location("run_eval_script", _SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
-    spec.loader.exec_module(mod)
-    return mod
+# --- output-path plumbing, defined once in comptail.config -------------------
 
 
 def test_model_tag_slug():
-    re_mod = _load_run_eval()
-    assert re_mod._model_tag("gpt-5-nano-2025-08-07") == "gpt-5-nano-2025-08-07"
-    assert re_mod._model_tag("gpt/5:nano") == "gpt-5-nano"
+    assert model_tag("gpt-5-nano-2025-08-07") == "gpt-5-nano-2025-08-07"
+    assert model_tag("gpt/5:nano") == "gpt-5-nano"
+    # Lowercased, so a model id's casing cannot fork one sweep across two directories.
+    assert model_tag("Qwen/Qwen3.5-9B") == "qwen-qwen3.5-9b"
+    assert model_tag("Qwen/Qwen3-8B") == model_tag("qwen/qwen3-8B")
+    # The runners and plots must agree, since one writes the tree the other reads.
+    from comptail.analysis.plots import model_tag as plots_model_tag
+    assert plots_model_tag("Qwen/Qwen3.5-9B") == model_tag("Qwen/Qwen3.5-9B")
 
 
-def test_out_path_openai_keys_on_model_and_effort():
-    re_mod = _load_run_eval()
-    p = re_mod.out_path_for("wd_birthplace", "openai", "gpt-5-nano-2025-08-07", "minimal")
-    assert p.parts[-4:] == (
-        "results", "gpt-5-nano-2025-08-07", "minimal", "results_wd_birthplace.jsonl",
+def test_the_plot_path_helper_matches_what_the_runners_write():
+    # plots.run_results_path used to reimplement this; it now delegates to the one definition.
+    from comptail.analysis.plots import run_results_path
+    assert run_results_path("wd_birthplace", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK) == (
+        out_path_for("wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK)
     )
 
 
-def test_out_path_inprocess_backend_stays_flat():
-    re_mod = _load_run_eval()
-    p = re_mod.out_path_for("wd_birthplace", "vllm", "allenai/OLMo-2-1124-7B", None)
+def test_out_path_openai_keys_on_model_and_effort():
+    p = out_path_for("wd_birthplace", "openai", "gpt-5-nano-2025-08-07", "minimal")
+    assert p.parts[-6:] == (
+        "results", "gpt-5-nano-2025-08-07", "wd_birthplace", "closed-book", "minimal",
+        "results_wd_birthplace.jsonl",
+    )
+
+
+def test_out_path_inprocess_base_greedy_stays_flat():
+    # Base greedy run (no effort) keeps the flat legacy path.
+    p = out_path_for("wd_birthplace", "vllm", "allenai/OLMo-2-1124-7B", None)
     assert p.name == "results_wd_birthplace.jsonl"
     assert p.parent.name == "data"
+
+
+def test_out_path_inprocess_reasoning_uses_model_effort_folder():
+    # The --effort ladder shares the openai layout so sweeps don't overwrite each other.
+    p = out_path_for("wd_birthplace", "vllm", "google/gemma-4-E2B-it", "high")
+    assert p.parts[-6:] == (
+        "results", "google-gemma-4-e2b-it", "wd_birthplace", "closed-book", "high",
+        "results_wd_birthplace.jsonl",
+    )
+
+
+def test_each_condition_owns_a_directory_under_the_dataset_slug():
+    # Both ladders sweep the same rung names, so only the condition dir keeps them apart.
+    closed = out_path_for("wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low")
+    openbk = out_path_for(
+        "wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK
+    )
+    assert closed.parts[-3:-1] == ("closed-book", "low")
+    assert openbk.parts[-3:-1] == ("open-book", "low")
+    # Same rung, different tree — neither can overwrite the other.
+    assert closed.parent.parent != openbk.parent.parent

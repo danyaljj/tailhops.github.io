@@ -1,15 +1,5 @@
-"""Reasoning-effort sweep: run one chat/thinking model across the effort ladder.
-
-For a reasoning model (default Qwen3-8B) this evaluates a dataset at each level in
-`["none", "low", "medium", "high", "xhigh"]`, writing one per-effort results file
-(`results_{dataset}__{model_slug}__{effort}.jsonl`). Each level runs as a *separate*
-`run_eval.py` subprocess so vLLM's GPU state is torn down cleanly between the
-different thinking budgets (enable_thinking + max_tokens change per level).
-
-Run:
-    python scripts/run_reasoning_sweep.py --dataset wd_birthplace --limit 20   # smoke
-    python scripts/run_reasoning_sweep.py --dataset wd_birthplace              # full
-Then plot with scripts/plot_acc_vs_reasoning.py.
+"""Reasoning-effort sweep: run one chat/thinking model across the effort ladder, each level as a
+separate `run_eval.py` subprocess so vLLM's GPU state is torn down between budgets.
 """
 
 from __future__ import annotations
@@ -17,12 +7,11 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from pathlib import Path
 
 from comptail.eval.runner import EFFORT_LEVELS
 
 REASONING_MODEL_DEFAULT = "Qwen/Qwen3-8B"
-_RUN_EVAL = Path(__file__).with_name("run_eval.py")
+_RUN_EVAL = "comptail.eval.runner"
 
 
 def main() -> None:
@@ -46,7 +35,7 @@ def main() -> None:
 
     for effort in args.efforts:
         cmd = [
-            sys.executable, str(_RUN_EVAL),
+            sys.executable, "-m", _RUN_EVAL,
             "--dataset", args.dataset,
             "--model", args.model,
             "--effort", effort,

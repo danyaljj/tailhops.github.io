@@ -7,7 +7,7 @@ from comptail.eval.runner import Condition, build_prompt
 
 ITEM = TwoHopItem(
     item_id="t-1",
-    dataset="2wiki",
+    dataset="wd_birthplace",
     question="Who is the mother of the director of film Foo?",
     head=Entity("Foo"),
     bridge=Entity("Jane Director"),

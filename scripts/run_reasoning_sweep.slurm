@@ -3,9 +3,10 @@
 #SBATCH --partition debug
 #SBATCH --qos=normal
 #SBATCH --gres=gpu:1
+#SBATCH --gpus-per-task=1
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --time=24:00:00
+#SBATCH --time=48:00:00
 #SBATCH --job-name=comptail-reason
 #SBATCH --output=/home/mbrownr1/comptail/scripts/outputs/slurm-%A_%a.out
 #SBATCH --error=/home/mbrownr1/comptail/scripts/outputs/slurm-%A_%a.err
@@ -14,7 +15,8 @@
 # comptail reasoning-effort sweep, one INDEPENDENT job per effort level.
 # The job array runs the 5 levels [none low medium high xhigh] in parallel, each
 # on its own GPU with its own model load, freezing
-#   data/results_{dataset}__{model_slug}__{effort}.jsonl
+#   data/results/{model_tag}/{dataset}/closed-book/{effort}/results_{dataset}.jsonl
+#   (+ traces + run_meta.json)
 # The array index selects the effort, so every level is isolated (a failure or
 # OOM on one does not touch the others). Plot after all tasks finish (see bottom).
 #
@@ -22,6 +24,10 @@
 #   sbatch scripts/run_reasoning_sweep.slurm
 # One dataset / model (positional args):
 #   sbatch scripts/run_reasoning_sweep.slurm wd_birthplace Qwen/Qwen3-8B
+# Any in-process thinking model uses the same rungs, each an ENFORCED thinking-token
+# budget (vLLM forces </think> at the rung's budget — see EFFORT_LEVELS in
+# src/comptail/eval/runner.py):
+#   sbatch scripts/run_reasoning_sweep.slurm wd_birthplace Qwen/Qwen3.5-9B
 # A subset of levels (e.g. only high + xhigh):
 #   sbatch --array=3,4 scripts/run_reasoning_sweep.slurm
 
@@ -59,7 +65,8 @@ export PATH="$CUDA_HOME/bin:$PATH"
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader || true
 
 # Effort ladder — the array index picks one level (default 0 when run outside an
-# array). Keep in sync with EFFORT_LEVELS in src/comptail/eval/runner.py.
+# array). Rung names come from EFFORT_LEVELS in src/comptail/eval/runner.py, each an
+# enforced thinking-token budget; keep this list in sync with it.
 EFFORTS=(none low medium high xhigh)
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 EFFORT="${EFFORTS[$IDX]}"
@@ -69,33 +76,44 @@ DATASET="${1:-wd_birthplace}"
 MODEL="${2:-Qwen/Qwen3-8B}"
 SEED="${3:-0}"  # fixed seed -> reproducible sampled decoding
 
-echo ">>> reasoning eval  dataset=$DATASET  model=$MODEL  effort=$EFFORT  seed=$SEED"
-python scripts/run_eval.py \
+# Optional smoke-test cap: `SMOKE_LIMIT=16 sbatch --array=3 ...` runs a handful of
+# items end-to-end to validate a new model/backend before committing a full sweep.
+# Unset (the default) runs the whole dataset.
+LIMIT_ARG=()
+[ -n "${SMOKE_LIMIT:-}" ] && LIMIT_ARG=(--limit "$SMOKE_LIMIT")
+
+echo ">>> reasoning eval  dataset=$DATASET  model=$MODEL  effort=$EFFORT  seed=$SEED  limit=${SMOKE_LIMIT:-<none>}"
+python -m comptail.eval.runner \
   --dataset "$DATASET" \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --backend vllm \
   --gpu-mem 0.90 \
-  --seed "$SEED"
+  --seed "$SEED" \
+  "${LIMIT_ARG[@]}"
 
-echo ">>> done (effort=$EFFORT). result in data/results_${DATASET}__*__${EFFORT}.jsonl"
+echo ">>> done (effort=$EFFORT). result under data/results/*/${DATASET}/closed-book/${EFFORT}/results_${DATASET}.jsonl"
 
 # Auto-plot once the whole sweep has finished. Plotting needs all five per-effort
 # result files, so each array task, after writing its own, checks whether the full
 # set now exists; the last level to finish sees all five and renders the figure in
 # this already-activated conda env. Plotting is idempotent (it overwrites the same
 # PNG), so a rare double-render from two tasks finishing together is harmless.
+# Gate on run_meta.json — run_one writes it strictly last (after the results +
+# traces), so it is the reliable per-level completion marker. The glob on */ spans
+# the model_tag dir so this works whether or not MODEL was passed; the $DATASET
+# component scopes the check to the dataset this sweep is building.
 all_done=1
 for e in "${EFFORTS[@]}"; do
-  ls data/results_${DATASET}__*__${e}.jsonl >/dev/null 2>&1 || { all_done=0; break; }
+  ls data/results/*/"$DATASET"/closed-book/"$e"/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
 done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> all effort levels present -> rendering figures"
-  python scripts/plot_acc_vs_reasoning.py --dataset "$DATASET" --model "$MODEL"
+  python -m comptail.analysis.plots acc-vs-reasoning --dataset "$DATASET" --model "$MODEL"
   # Diagnostic for a flat accuracy-vs-effort curve: run_eval caches the raw <think>
   # traces (traces_*.jsonl, on by default), so summarize how many tokens the model
   # actually spends per level + render the token-usage histogram.
-  python scripts/inspect_traces.py --dataset "$DATASET" --model "$MODEL"
+  python -m comptail.analysis.traces --dataset "$DATASET" --model "$MODEL"
 else
   echo ">>> other effort levels still pending -> skipping plot (last task will render)"
 fi

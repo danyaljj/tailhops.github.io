@@ -1,12 +1,10 @@
-"""Offline unit tests for the reasoning-effort path (no model / no network).
-
-Covers final-answer extraction from a `<think>` trace, the effort ladder, the
-chat-prompt builder, and result provenance round-tripping.
+"""Offline unit tests for the reasoning-effort path: trace extraction, the effort ladder, the chat-
+prompt builder, and provenance round-tripping.
 """
 
 from comptail.data.schema import Entity, TwoHopItem
 from comptail.eval.io import dump_results, dump_traces, load_results, load_traces
-from comptail.eval.model import Generation, sampling_config
+from comptail.eval.model import Generation, is_qwen35, sampling_config
 from comptail.eval.runner import (
     EFFORT_LEVELS,
     HopTrace,
@@ -15,7 +13,7 @@ from comptail.eval.runner import (
     build_chat_prompt,
     run_eval,
 )
-from comptail.eval.scoring import extract_final_answer, is_correct
+from comptail.eval.scoring import extract_final_answer, has_closed_trace, is_correct
 
 ITEM = TwoHopItem(
     item_id="t-1",
@@ -51,28 +49,53 @@ def test_extract_no_think_plain_answer():
 
 
 def test_extract_unclosed_think_does_not_leak_marker_scoring():
-    # Budget exhausted mid-trace: no closing tag, no answer. Salvage the tail but
-    # it must not spuriously match a different answer.
+    # Budget exhausted mid-trace, so the salvaged tail must not spuriously match another answer.
     text = "<think>Let me think about Jane Author and where"
     out = extract_final_answer(text)
     assert not is_correct(out, ["Springfield"])
 
 
 def test_extraction_then_is_correct_ignores_scratchpad_mention():
-    # The gold string appears only inside the trace; extraction must strip it so a
-    # wrong final answer is scored wrong.
+    # The gold appears only inside the trace, so stripping it must score the answer wrong.
     text = "<think>Could be Springfield?</think>\nAnswer: Shelbyville"
     assert not is_correct(extract_final_answer(text), ["Springfield"])
+
+
+# --- Gemma 4 trace delimiters (<|channel>thought ... <channel|>) ----------
+
+def test_extract_takes_text_after_gemma_channel_close():
+    text = (
+        "<|channel>thought\nThe author is Jane, born in Springfield."
+        "<channel|>Answer: Springfield"
+    )
+    assert extract_final_answer(text) == "Springfield"
+
+
+def test_extract_gemma_answer_without_marker():
+    text = "<|channel>thought\nReasoning about Jane Author.<channel|>Springfield"
+    assert extract_final_answer(text) == "Springfield"
+
+
+def test_extract_unclosed_gemma_trace_drops_opener():
+    # A dangling opener is dropped, mirroring the Qwen unclosed-<think> case.
+    text = "<|channel>thought\nLet me think about Jane Author and where"
+    assert not is_correct(extract_final_answer(text), ["Springfield"])
+
+
+def test_has_closed_trace_accepts_both_families():
+    assert has_closed_trace("<think>x</think> y")
+    assert has_closed_trace("<|channel>thought\nx<channel|> y")
+    assert not has_closed_trace("<|channel>thought\nunfinished")
 
 
 # --- effort ladder + chat prompt -----------------------------------------
 
 def test_effort_ladder_order_and_shape():
     assert list(EFFORT_LEVELS) == ["none", "low", "medium", "high", "xhigh"]
-    budgets = [tok for _, tok in EFFORT_LEVELS.values()]
+    budgets = [lvl.max_new_tokens for lvl in EFFORT_LEVELS.values()]
     assert budgets == sorted(budgets)  # monotonically increasing
-    assert EFFORT_LEVELS["none"][0] is False  # thinking off
-    assert all(think for think, _ in list(EFFORT_LEVELS.values())[1:])  # on otherwise
+    assert EFFORT_LEVELS["none"].enable_thinking is False  # thinking off
+    assert all(lvl.enable_thinking for lvl in list(EFFORT_LEVELS.values())[1:])  # on otherwise
 
 
 def test_chat_prompt_none_is_terse():
@@ -81,16 +104,28 @@ def test_chat_prompt_none_is_terse():
     assert "step by step" not in p.lower()
 
 
-def test_chat_prompt_thinking_asks_for_answer_marker():
+def test_chat_prompt_thinking_asks_to_think_and_for_answer_marker():
     p = build_chat_prompt(ITEM, "2hop", "high")
     assert ITEM.question in p
-    assert "step by step" in p.lower()
+    assert "think" in p.lower()
     assert "Answer:" in p
 
 
 def test_chat_prompt_hop_selection():
     assert ITEM.sub_q_a in build_chat_prompt(ITEM, "a", "low")
     assert ITEM.sub_q_b in build_chat_prompt(ITEM, "b", "low")
+
+
+def test_effort_instruction_is_held_constant_across_thinking_rungs():
+    # The prompt must NOT vary across thinking rungs, or an accuracy move would confound
+    # spend with a reworded prompt.
+    thinking = ["low", "medium", "high", "xhigh"]
+    instrs = {build_chat_prompt(ITEM, "2hop", e) for e in thinking}
+    assert len(instrs) == 1  # identical wording at every thinking rung
+    # ...and it still requests the machine-readable answer marker.
+    assert "Answer:" in instrs.pop()
+    # `none` asks for no reasoning at all.
+    assert "think" not in build_chat_prompt(ITEM, "2hop", "none").lower()
 
 
 # --- decoding config (thinking must not be greedy) -----------------------
@@ -118,6 +153,79 @@ def test_explicit_overrides_win_and_seed_passes_through():
     assert cfg["seed"] == 7
 
 
+def test_gemma_uses_its_own_recommended_sampling():
+    # Gemma 4's recommendation differs from Qwen3's and must be selected by model id.
+    cfg = sampling_config(chat=True, enable_thinking=True, model="google/gemma-4-E2B-it")
+    assert cfg["temperature"] == 1.0 and cfg["top_p"] == 0.95 and cfg["top_k"] == 64
+    off = sampling_config(chat=True, enable_thinking=False, model="google/gemma-4-E2B-it")
+    assert off["temperature"] == 1.0 and off["top_k"] == 64
+
+
+def test_non_gemma_model_keeps_qwen_defaults():
+    # An unrecognised / Qwen model id keeps the existing recommendation.
+    cfg = sampling_config(chat=True, enable_thinking=True, model="Qwen/Qwen3-8B")
+    assert cfg["top_k"] == 20
+
+
+# --- Qwen3.5: family detection + its own recommended sampling --------------
+
+def test_qwen35_detected_and_not_confused_with_qwen3():
+    # "Qwen3.5" contains "qwen3", so a substring test in the wrong order would misroute it.
+    assert is_qwen35("Qwen/Qwen3.5-9B")
+    assert is_qwen35("qwen3_5")  # config model_type spelling
+    assert not is_qwen35("Qwen/Qwen3-8B")
+    assert not is_qwen35("google/gemma-4-E2B-it")
+
+
+def test_qwen35_uses_its_own_recommended_sampling():
+    # Qwen3.5 wants hotter sampling plus a presence penalty, not Qwen3's defaults.
+    cfg = sampling_config(chat=True, enable_thinking=True, model="Qwen/Qwen3.5-9B")
+    assert cfg["temperature"] == 1.0 and cfg["top_p"] == 0.95
+    assert cfg["top_k"] == 20 and cfg["presence_penalty"] == 1.5
+    off = sampling_config(chat=True, enable_thinking=False, model="Qwen/Qwen3.5-9B")
+    assert off["temperature"] == 0.7 and off["top_p"] == 0.8
+    assert off["presence_penalty"] == 1.5
+    # Qwen3 gets no presence penalty (it never asked for one).
+    assert "presence_penalty" not in sampling_config(
+        chat=True, enable_thinking=True, model="Qwen/Qwen3-8B"
+    )
+
+
+def test_effort_ladder_is_a_monotonic_enforced_gradient():
+    thinking = ["low", "medium", "high"]
+    budgets = [EFFORT_LEVELS[e].thinking_token_budget for e in thinking]
+    assert budgets == sorted(budgets)  # strictly rising enforced spend
+    assert all(b is not None and b > 0 for b in budgets)
+    # `none` thinks not at all; `xhigh` is unlimited (-1), bounded only by the cap.
+    assert EFFORT_LEVELS["none"].enable_thinking is False
+    assert EFFORT_LEVELS["none"].thinking_token_budget is None
+    assert EFFORT_LEVELS["xhigh"].thinking_token_budget == -1
+    assert all(lvl.enable_thinking for lvl in list(EFFORT_LEVELS.values())[1:])
+
+
+def test_effort_ladder_leaves_room_to_state_the_answer():
+    # max_new_tokens must exceed the thinking budget, or a truncation would score as a miss.
+    for effort, lvl in EFFORT_LEVELS.items():
+        if lvl.thinking_token_budget is not None and lvl.thinking_token_budget > 0:
+            assert lvl.max_new_tokens > lvl.thinking_token_budget, effort
+
+
+def test_run_eval_sizes_token_cap_off_the_effort_ladder(tmp_path):
+    # The ladder is model-independent, so any thinking model gets the same cap at "low".
+    seen: list[int] = []
+
+    class _Recorder(_FakeBackend):
+        def generate_many(self, prompts, *, max_new_tokens=64):
+            seen.append(max_new_tokens)
+            return super().generate_many(prompts, max_new_tokens=max_new_tokens)
+
+    run_eval([ITEM], _Recorder(), effort="low", model="Qwen/Qwen3.5-9B",
+             out_path=tmp_path / "a.jsonl")
+    run_eval([ITEM], _Recorder(), effort="low", model="Qwen/Qwen3-8B",
+             out_path=tmp_path / "b.jsonl")
+    assert seen == [EFFORT_LEVELS["low"].max_new_tokens] * 2
+
+
 # --- provenance round-trip -----------------------------------------------
 
 def test_result_provenance_roundtrips(tmp_path):
@@ -137,7 +245,7 @@ def test_legacy_result_without_provenance_loads(tmp_path):
     import json
     path = tmp_path / "legacy.jsonl"
     path.write_text(json.dumps({
-        "item_id": "x", "dataset": "2wiki", "condition": "direct",
+        "item_id": "x", "dataset": "wd_birthplace", "condition": "direct",
         "correct_2hop": True, "correct_a": False, "correct_b": True,
         "conf_2hop": None,
     }) + "\n")
@@ -154,7 +262,7 @@ def test_trace_roundtrips(tmp_path):
             HopTrace(
                 which="2hop", question="Q?", gold="Springfield",
                 text="<think>...</think>\nAnswer: Springfield", extracted="Springfield",
-                correct=True, n_gen_tokens=42, trace_closed=True,
+                correct=True, n_gen_tokens=42, n_thinking_tokens=30, trace_closed=True,
             ),
         ],
     )
@@ -164,11 +272,7 @@ def test_trace_roundtrips(tmp_path):
 
 
 class _FakeBackend:
-    """Returns a canned reasoning trace per hop so run_eval can be exercised offline.
-
-    The 2-hop trace answers correctly (a closed <think> + Answer:), so the cached
-    trace's extracted answer and correctness can be asserted without a real model.
-    """
+    """Returns a canned reasoning trace per hop so run_eval can be exercised offline."""
 
     def __init__(self):
         self._answers = {"2hop": "Springfield", "a": "Jane Author", "b": "Springfield"}

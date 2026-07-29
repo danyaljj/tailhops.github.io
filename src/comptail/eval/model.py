@@ -1,16 +1,14 @@
-"""Model backend abstraction for OLMo base models.
-
-Target: vLLM for throughput + token logprobs (the calibration diagnostic needs
-logprobs); a transformers backend covers machines without vLLM. Both satisfy the
-same `ModelBackend` protocol so `runner.py` is backend-agnostic.
-
-STATUS: interface defined; backends stubbed. Implement `generate` for each.
+"""vLLM / transformers / OpenAI-gateway backends behind one `ModelBackend` protocol, so `runner.py`
+is
+backend-agnostic.
 """
 
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import os
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -18,7 +16,11 @@ from comptail.config import (
     DEFAULT_MODEL,
     GATEWAY_CONCURRENCY,
     GATEWAY_MAX_COMPLETION_TOKENS,
+    GATEWAY_REASONING_SUMMARY,
+    GATEWAY_USER_AGENT,
+    VLLM_MAX_MODEL_LEN,
 )
+from comptail.eval.scoring import count_thinking_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +30,31 @@ class Generation:
     """One model response with the signals the study consumes."""
 
     text: str
-    # token -> logprob for the generated answer span; enables the calibration
-    # diagnostic (is the model confidently wrong on rare bridges?).
+    # token -> logprob for the generated answer span, enabling the calibration diagnostic.
     token_logprobs: list[float] = field(default_factory=list)
     tokens: list[str] = field(default_factory=list)
+    # Responses-API signals about the hidden reasoning; None for backends that don't surface them.
+    reasoning_summary: str | None = None
+    # Backend-reported token account; None means "fall back to counting `tokens`".
+    n_reasoning_tokens: int | None = None
+    n_output_tokens: int | None = None
+    finish_reason: str | None = None
+
+    @property
+    def n_generated(self) -> int:
+        """Total generated tokens, thinking trace included."""
+        return self.n_output_tokens if self.n_output_tokens is not None else len(self.tokens)
+
+    @property
+    def n_thinking(self) -> int:
+        """Tokens spent inside the reasoning trace, i.e. what the effort budget charges for."""
+        if self.n_reasoning_tokens is not None:
+            return self.n_reasoning_tokens
+        return count_thinking_tokens(self.tokens)[0]
+
+
+# Placeholder for an unfilled slot in an order-preserving buffer; never mutated.
+_EMPTY_GEN = Generation(text="")
 
 
 @runtime_checkable
@@ -41,45 +64,64 @@ class ModelBackend(Protocol):
     def generate_many(
         self, prompts: list[str], *, max_new_tokens: int = 64
     ) -> list[Generation]:
-        """Batched generation. The runner flattens a whole dataset into one call
-        so vLLM can batch it; the transformers fallback loops."""
+        """Batched generation over a whole dataset flattened into one call."""
         ...
 
 
-# Greedy decoding stops at the first newline: base-model answers are a single
-# line completing the "Answer:" prompt, and the few-shot exemplars are also
-# newline-delimited, so a runaway generation would otherwise re-ask its own
-# questions.
+# Greedy decoding stops at the first newline so a runaway generation can't re-ask its own questions.
 _STOP = ["\n"]
+
+# Opening delimiter of a Qwen-style reasoning trace (see `scoring._THINK_OPENERS`).
+_THINK_OPEN = "<think>"
+
+# Distinguishes "argument not passed" from the thinking-off rung's meaningful `None` budget.
+_UNSET: Any = object()
+
+
+def is_qwen35(model: str) -> bool:
+    """True for the Qwen3.5 family; every call site must test this *before* any `qwen3` fallback,
+    since the id contains "qwen3" as a substring.
+    """
+    m = model.lower()
+    return "qwen3.5" in m or "qwen3_5" in m
+
+
+def _recommended_chat_sampling(model: str, enable_thinking: bool) -> dict[str, Any]:
+    """Model-family-recommended decoding for the chat/reasoning path, keyed on the model id."""
+    if "gemma" in model.lower():
+        return {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0}
+    if is_qwen35(model):
+        # Ordered before the Qwen3 fallback below: "qwen3.5" contains "qwen3".
+        hot = {"temperature": 1.0, "top_p": 0.95} if enable_thinking else {
+            "temperature": 0.7, "top_p": 0.8
+        }
+        return {**hot, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5}
+    if enable_thinking:
+        return {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+    return {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}
 
 
 def sampling_config(
     *,
     chat: bool,
     enable_thinking: bool,
+    model: str = "",
     temperature: float | None = None,
     top_p: float | None = None,
     top_k: int | None = None,
     min_p: float | None = None,
+    presence_penalty: float | None = None,
     seed: int | None = None,
 ) -> dict[str, Any]:
-    """Decoding parameters keyed on the mode.
-
-    Base completion is greedy (`temperature=0`) — it is the reproducible frequency
-    instrument. Reasoning/instruct models degrade badly under greedy decoding
-    (repetition, truncated traces), so the chat path *samples* with the
-    model-recommended settings (Qwen3: thinking 0.6 / 0.95 / 20, non-thinking
-    0.7 / 0.8 / 20; `min_p=0`). Any explicit argument overrides the default.
+    """Decoding parameters keyed on the mode and model family: greedy for base completion,
+    model-recommended sampling for chat, with any explicit argument overriding the default.
     """
     if not chat:
         return {"temperature": 0.0}
-    if enable_thinking:
-        cfg: dict[str, Any] = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
-    else:
-        cfg = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}
+    cfg: dict[str, Any] = _recommended_chat_sampling(model, enable_thinking)
     for key, val in (
         ("temperature", temperature), ("top_p", top_p), ("top_k", top_k),
-        ("min_p", min_p), ("seed", seed),
+        ("min_p", min_p), ("presence_penalty", presence_penalty), ("seed", seed),
     ):
         if val is not None:
             cfg[key] = val
@@ -87,14 +129,8 @@ def sampling_config(
 
 
 class VLLMBackend:
-    """vLLM-backed model. Preferred for batch throughput + logprobs.
-
-    Two modes. Base (default): prompts are raw completion text and generation
-    stops at the first newline (OLMo few-shot). Chat (`chat=True`): each prompt is
-    a user message wrapped with `system` and run through the tokenizer's chat
-    template — required for instruct/reasoning models. In chat mode the newline
-    stop is dropped (it would truncate a `<think>` block) and `enable_thinking`
-    toggles the reasoning trace via the template.
+    """vLLM-backed model in base-completion or `chat` mode, where `thinking_token_budget` is the
+    enforced effort dial (see `runner.EFFORT_LEVELS`).
     """
 
     def __init__(
@@ -108,6 +144,8 @@ class VLLMBackend:
         top_p: float | None = None,
         top_k: int | None = None,
         min_p: float | None = None,
+        presence_penalty: float | None = None,
+        thinking_token_budget: int | None = None,
         seed: int | None = None,
         **kwargs,
     ) -> None:
@@ -115,28 +153,53 @@ class VLLMBackend:
         self.chat = chat
         self.enable_thinking = enable_thinking
         self.system = system
+        self.thinking_token_budget = thinking_token_budget
         # Decoding overrides for the chat/sampling path (None -> model-recommended).
         self._sampling: dict[str, Any] = {
             "temperature": temperature, "top_p": top_p, "top_k": top_k,
-            "min_p": min_p, "seed": seed,
+            "min_p": min_p, "presence_penalty": presence_penalty, "seed": seed,
         }
-        # vLLM is a heavy, Linux+CUDA-only import; keep it inside __init__ so the
-        # package (and the offline test suite) imports without the eval extra.
+        # Qwen3.5's chat template spends the opening `<think>` on the prompt, so re-attach
+        # it and hand downstream code the same trace shape every other backend produces.
+        self._reattach_think_open = chat and enable_thinking and is_qwen35(model)
+        if thinking_token_budget is not None:
+            # Without a reasoning parser vLLM silently ignores the budget, so default to
+            # `qwen3` (verified for both Qwen families; other families must pass their own).
+            kwargs.setdefault("reasoning_parser", "qwen3")
+            # `thinking_token_budget` needs vLLM's V1 model runner, pinned here because it
+            # must be set before the engine is built below.
+            _v2 = os.environ.get("VLLM_USE_V2_MODEL_RUNNER")
+            if _v2 not in (None, "0"):
+                logger.warning(
+                    "overriding VLLM_USE_V2_MODEL_RUNNER=%s -> 0: thinking_token_budget "
+                    "needs the V1 model runner", _v2,
+                )
+            os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "0"
+        if is_qwen35(model):
+            # This study is text-only with short prompts, so skip Qwen3.5's vision tower
+            # and cap its 262144-token default context.
+            kwargs.setdefault("language_model_only", True)
+            kwargs.setdefault("max_model_len", VLLM_MAX_MODEL_LEN)
+        # vLLM is a heavy, Linux+CUDA-only import, so keep it out of module scope.
         import vllm
 
         self._vllm = vllm
-        # gpu_memory_utilization/dtype/etc. are pass-through so the caller can pin
-        # a device or shrink the KV cache when the GPUs are contended.
+        # gpu_memory_utilization/dtype/etc. pass through so the caller can pin a device.
         self._llm = vllm.LLM(model=model, **kwargs)
 
-    def _params(self, max_new_tokens: int):
-        # Greedy for base completion; sampled for chat/reasoning (see
-        # `sampling_config`). logprobs=1 gives the chosen token's logprob for the
-        # calibration diagnostic (conf_2hop). No newline stop in chat mode — a
-        # reasoning trace spans many lines.
+    def _params(self, max_new_tokens: int, thinking_token_budget: Any = _UNSET):
+        # logprobs=1 gives the chosen token's logprob for conf_2hop; chat mode drops the
+        # newline stop because a reasoning trace spans many lines.
         cfg = sampling_config(
-            chat=self.chat, enable_thinking=self.enable_thinking, **self._sampling
+            chat=self.chat, enable_thinking=self.enable_thinking, model=self.model,
+            **self._sampling,
         )
+        # `_UNSET` (not None) means "use the instance budget", since None is the thinking-off rung.
+        if thinking_token_budget is _UNSET:
+            thinking_token_budget = self.thinking_token_budget
+        if thinking_token_budget is not None:
+            # -1 is vLLM's "unlimited": the trace is then bounded only by max_tokens.
+            cfg["thinking_token_budget"] = thinking_token_budget
         return self._vllm.SamplingParams(
             max_tokens=max_new_tokens,
             logprobs=1,
@@ -160,8 +223,7 @@ class VLLMBackend:
         """Batched throughput path: one vLLM call over all prompts at once."""
         params = self._params(max_new_tokens)
         if self.chat:
-            # list[Any]: vLLM's ChatCompletionMessageParam union is invariant and
-            # over-specific; our plain dict messages are the accepted shape.
+            # list[Any] because vLLM's ChatCompletionMessageParam union is invariant.
             conversations: list[Any] = [self._messages(p) for p in prompts]
             outputs = self._llm.chat(
                 conversations,
@@ -172,22 +234,67 @@ class VLLMBackend:
             outputs = self._llm.generate(prompts, params)
         return [self._to_generation(o) for o in outputs]
 
-    @staticmethod
-    def _to_generation(request_output) -> Generation:
+    def chat_many(
+        self,
+        conversations: list[list[dict[str, str]]],
+        *,
+        max_new_tokens: int = 64,
+        thinking_budgets: list[int | None] | None = None,
+    ) -> list[Generation]:
+        """Batched multi-turn chat over full message lists, each conversation carrying its own
+        thinking budget (see `agent.budget.EpisodeBudget`).
+        """
+        if not self.chat:
+            # A base-mode backend would decode greedily and stop at the first newline.
+            raise ValueError("chat_many needs a backend built with chat=True")
+        if not conversations:
+            return []
+        convs: list[Any] = list(conversations)
+        if thinking_budgets is None:
+            params: Any = self._params(max_new_tokens)
+        else:
+            if len(thinking_budgets) != len(conversations):
+                raise ValueError(
+                    f"got {len(thinking_budgets)} budgets for {len(conversations)} conversations"
+                )
+            # One SamplingParams per conversation, since the budget varies across the batch.
+            params = [self._params(max_new_tokens, b) for b in thinking_budgets]
+        outputs = self._llm.chat(
+            convs,
+            params,
+            chat_template_kwargs={"enable_thinking": self.enable_thinking},
+        )
+        return [self._to_generation(o) for o in outputs]
+
+    def _to_generation(self, request_output) -> Generation:
         out = request_output.outputs[0]
         token_logprobs: list[float] = []
         tokens: list[str] = []
-        # out.logprobs is a per-position dict {token_id: Logprob(...)}; pull the
-        # entry for the token actually chosen at that position.
+        # out.logprobs is a per-position dict, so pull the entry for the chosen token.
         for tok_id, pos in zip(out.token_ids, out.logprobs or [], strict=False):
             lp = pos.get(tok_id)
             if lp is None:
                 continue
             token_logprobs.append(lp.logprob)
             tokens.append(lp.decoded_token or "")
+        text = out.text.strip()
+        if self._reattach_think_open and not text.startswith(_THINK_OPEN):
+            # The template already spent the opener on the prompt (see __init__).
+            text = f"{_THINK_OPEN}\n{text}"
         return Generation(
-            text=out.text.strip(), token_logprobs=token_logprobs, tokens=tokens
+            text=text,
+            token_logprobs=token_logprobs,
+            tokens=tokens,
+            # Reported here because only the backend knows whether a trace was opened at all.
+            n_reasoning_tokens=self._count_thinking(tokens),
+            n_output_tokens=len(out.token_ids),
         )
+
+    def _count_thinking(self, tokens: list[str]) -> int:
+        """Thinking spend for one generation, zero whenever the mode cannot produce a trace."""
+        if not (self.chat and self.enable_thinking):
+            return 0
+        return count_thinking_tokens(tokens)[0]
 
 
 class TransformersBackend:
@@ -205,17 +312,28 @@ class TransformersBackend:
         top_p: float | None = None,
         top_k: int | None = None,
         min_p: float | None = None,
+        presence_penalty: float | None = None,
+        thinking_token_budget: int | None = None,
         seed: int | None = None,
         **kwargs,
     ) -> None:
+        if thinking_token_budget is not None:
+            # No transformers equivalent exists, and accepting it would silently run the
+            # whole budget ladder unbudgeted.
+            raise NotImplementedError(
+                "thinking_token_budget is only supported by the vllm backend; "
+                f"run {model} with --backend vllm (or drop the budget ladder)."
+            )
         self.model = model
         self.device = device
         self.chat = chat
         self.enable_thinking = enable_thinking
         self.system = system
+        # See VLLMBackend.__init__ — Qwen3.5's template spends the opener on the prompt.
+        self._reattach_think_open = chat and enable_thinking and is_qwen35(model)
         self._sampling: dict[str, Any] = {
             "temperature": temperature, "top_p": top_p, "top_k": top_k,
-            "min_p": min_p, "seed": seed,
+            "min_p": min_p, "presence_penalty": presence_penalty, "seed": seed,
         }
         # Heavy imports stay local (see VLLMBackend note).
         import torch
@@ -223,8 +341,7 @@ class TransformersBackend:
 
         self._torch = torch
         self._tok = AutoTokenizer.from_pretrained(model)
-        # Annotated Any: the transformers stubs type `.generate` awkwardly on the
-        # base class, and this fallback path is not the typed contract callers use.
+        # Annotated Any because the transformers stubs type `.generate` awkwardly.
         self._model: Any = AutoModelForCausalLM.from_pretrained(
             model, torch_dtype=torch.bfloat16, device_map=device, **kwargs
         )
@@ -232,9 +349,7 @@ class TransformersBackend:
 
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
         torch = self._torch
-        # Any: the transformers chat-template stubs type the return awkwardly (str
-        # vs. token ids), like `_model` above; this fallback path is not the typed
-        # contract callers rely on.
+        # Any because the chat-template stubs type the return awkwardly (str vs. token ids).
         text_in: Any = prompt
         if self.chat:
             msgs = ([{"role": "system", "content": self.system}] if self.system else [])
@@ -246,10 +361,10 @@ class TransformersBackend:
                 enable_thinking=self.enable_thinking,
             )
         inputs = self._tok(text_in, return_tensors="pt").to(self._model.device)
-        # Greedy for base completion; sampled for chat/reasoning (mirrors the vLLM
-        # backend via the shared `sampling_config`).
+        # Mirrors the vLLM backend via the shared `sampling_config`.
         cfg = sampling_config(
-            chat=self.chat, enable_thinking=self.enable_thinking, **self._sampling
+            chat=self.chat, enable_thinking=self.enable_thinking, model=self.model,
+            **self._sampling,
         )
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
@@ -258,6 +373,9 @@ class TransformersBackend:
             "pad_token_id": self._tok.eos_token_id,
         }
         seed = cfg.pop("seed", None)
+        # Dropped because HF's GenerationConfig has no faithful `presence_penalty` equivalent.
+        if cfg.pop("presence_penalty", None) is not None:
+            logger.debug("presence_penalty is unsupported by transformers; ignoring")
         if self.chat:
             if seed is not None:
                 torch.manual_seed(seed)
@@ -274,10 +392,20 @@ class TransformersBackend:
             token_logprobs.append(logprob)
             tokens.append(str(self._tok.decode(tok_id)))
         text = str(self._tok.decode(gen_ids, skip_special_tokens=True))
-        # Base mode mirrors the vLLM stop=["\n"] (keep the first line); chat mode
-        # keeps the full multi-line reasoning trace for downstream extraction.
+        # Base mode mirrors the vLLM stop=["\n"]; chat mode keeps the full trace.
         text = text.strip() if self.chat else text.split("\n", 1)[0].strip()
-        return Generation(text=text, token_logprobs=token_logprobs, tokens=tokens)
+        if self._reattach_think_open and not text.startswith(_THINK_OPEN):
+            text = f"{_THINK_OPEN}\n{text}"
+        n_thinking = (
+            count_thinking_tokens(tokens)[0] if self.chat and self.enable_thinking else 0
+        )
+        return Generation(
+            text=text,
+            token_logprobs=token_logprobs,
+            tokens=tokens,
+            n_reasoning_tokens=n_thinking,
+            n_output_tokens=len(gen_ids),
+        )
 
     def generate_many(
         self, prompts: list[str], *, max_new_tokens: int = 64
@@ -286,21 +414,8 @@ class TransformersBackend:
 
 
 class OpenAIChatBackend:
-    """OpenAI-Chat-Completions-compatible API gateway (e.g. gpt-5-nano).
-
-    Satisfies the same `ModelBackend` protocol as the in-process backends, so the
-    runner's few-shot "Question:/Answer:" prompts and containment scoring are
-    unchanged. Reasoning-model realities shape a few choices:
-
-    * Reasoning tokens count against the completion cap, so the runner's tiny
-      `max_new_tokens` is ignored in favour of a generous `max_completion_tokens`;
-      the visible answer is then truncated to the first line to mirror the vLLM
-      `stop=["\\n"]` convention scoring assumes.
-    * Reasoning models return no content logprobs, so `Generation.token_logprobs`
-      is always empty and the downstream `conf_2hop` is `None`.
-    * `temperature` is not sent (reasoning models reject non-default values).
-    * Chat Completions has no server-side batching, so `generate_many` fans the
-      prompts out over a bounded thread pool.
+    """OpenAI **Responses**-API gateway backend, chosen over Chat Completions because it returns
+    a natural-language summary of the hidden reasoning.
     """
 
     def __init__(
@@ -310,9 +425,11 @@ class OpenAIChatBackend:
         base_url: str | None = None,
         api_key: str | None = None,
         reasoning_effort: str | None = None,
+        reasoning_summary: str = GATEWAY_REASONING_SUMMARY,
         max_completion_tokens: int = GATEWAY_MAX_COMPLETION_TOKENS,
         concurrency: int = GATEWAY_CONCURRENCY,
         max_retries: int = 5,
+        first_line_only: bool = True,
         **kwargs,
     ) -> None:
         if not base_url:
@@ -326,42 +443,125 @@ class OpenAIChatBackend:
             )
         self.model = model
         self.reasoning_effort = reasoning_effort
+        self.reasoning_summary = reasoning_summary
         self.max_completion_tokens = max_completion_tokens
         self.concurrency = max(1, concurrency)
-        # openai is an optional dep; keep the import local so the package and the
-        # offline test suite import without it (mirrors the vLLM/torch backends).
+        # Off for a multi-line reply the caller has to read whole, e.g. the BrowseComp grader.
+        self.first_line_only = first_line_only
+        # openai is an optional dep, so keep the import local (mirrors the vLLM/torch backends).
         import openai
 
+        # The gateway's WAF 403s the SDK's default UA; only the User-Agent trips the filter.
+        default_headers = {"User-Agent": GATEWAY_USER_AGENT, **kwargs.pop("default_headers", {})}
         self._client = openai.OpenAI(
-            base_url=base_url, api_key=api_key, max_retries=max_retries, **kwargs
+            base_url=base_url,
+            api_key=api_key,
+            max_retries=max_retries,
+            default_headers=default_headers,
+            **kwargs
         )
 
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
-        # `max_new_tokens` is intentionally ignored: reasoning tokens share the
-        # completion budget, so we use the generous `max_completion_tokens`.
+        # `max_new_tokens` is ignored because reasoning tokens share the output budget.
         params: dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_completion_tokens": self.max_completion_tokens,
+            "input": prompt,
+            "max_output_tokens": self.max_completion_tokens,
         }
         if self.reasoning_effort is not None:
-            params["reasoning_effort"] = self.reasoning_effort
-        resp = self._client.chat.completions.create(**params)
-        content = resp.choices[0].message.content or ""
+            params["reasoning"] = {
+                "effort": self.reasoning_effort,
+                "summary": self.reasoning_summary,
+            }
+        resp = self._client.responses.create(**params)
+        return self._parse_response(resp)
+
+    def _parse_response(self, resp: Any) -> Generation:
+        """Map a Responses-API object to a `Generation`, getattr-guarded so a test double can supply
+        a
+        minimal shape.
+        """
+        answer_parts: list[str] = []
+        summary_parts: list[str] = []
+        for item in getattr(resp, "output", None) or []:
+            itype = getattr(item, "type", None)
+            if itype == "message":
+                for c in getattr(item, "content", None) or []:
+                    if getattr(c, "type", None) == "output_text":
+                        answer_parts.append(getattr(c, "text", "") or "")
+            elif itype == "reasoning":
+                for s in getattr(item, "summary", None) or []:
+                    txt = getattr(s, "text", "") or ""
+                    if txt:
+                        summary_parts.append(txt)
         # Mirror the vLLM stop=["\n"] behaviour: keep only the first line.
-        text = content.strip().split("\n", 1)[0].strip()
-        return Generation(text=text, token_logprobs=[], tokens=[])
+        text = "".join(answer_parts).strip()
+        if self.first_line_only:
+            text = text.split("\n", 1)[0].strip()
+        summary = "\n\n".join(summary_parts) or None
+
+        usage = getattr(resp, "usage", None)
+        details = getattr(usage, "output_tokens_details", None)
+        n_reasoning = getattr(details, "reasoning_tokens", None)
+        # The gateway returns no token list, so its usage report is the only account available.
+        n_output = getattr(usage, "output_tokens", None)
+        # "length" when reasoning/output exhausted max_output_tokens, else "stop".
+        incomplete = getattr(resp, "incomplete_details", None)
+        reason = getattr(incomplete, "reason", None) if incomplete else None
+        status = getattr(resp, "status", None)
+        finish: str | None
+        if reason == "max_output_tokens":
+            finish = "length"
+        else:
+            finish = "stop" if status == "completed" else status
+        return Generation(
+            text=text,
+            token_logprobs=[],
+            tokens=[],
+            reasoning_summary=summary,
+            n_reasoning_tokens=n_reasoning,
+            n_output_tokens=n_output,
+            finish_reason=finish,
+        )
+
+    def _safe_generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
+        """`generate` that never raises, turning a per-request gateway failure into an empty
+        Generation.
+        """
+        try:
+            return self.generate(prompt, max_new_tokens=max_new_tokens)
+        except Exception as exc:  # noqa: BLE001 — deliberately catch-all for run resilience
+            logger.warning("gateway request failed, recording empty completion: %s", exc)
+            return Generation(text="", token_logprobs=[], tokens=[])
+
+    def generate_iter(
+        self, prompts: list[str], *, max_new_tokens: int = 64
+    ) -> Iterator[tuple[int, Generation]]:
+        """Yield ``(index, Generation)`` as each request completes, in completion order rather than
+        input order.
+        """
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            futs = {
+                pool.submit(self._safe_generate, p, max_new_tokens=max_new_tokens): i
+                for i, p in enumerate(prompts)
+            }
+            for fut in as_completed(futs):
+                yield futs[fut], fut.result()
 
     def generate_many(
         self, prompts: list[str], *, max_new_tokens: int = 64
     ) -> list[Generation]:
-        """Concurrent fan-out (no server-side batching), order preserved."""
-        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
-            gens = list(
-                pool.map(
-                    lambda p: self.generate(p, max_new_tokens=max_new_tokens), prompts
-                )
-            )
+        """Concurrent fan-out with order preserved, reporting throughput via tqdm."""
+        from tqdm import tqdm
+
+        gens: list[Generation] = [_EMPTY_GEN] * len(prompts)
+        for idx, gen in tqdm(
+            self.generate_iter(prompts, max_new_tokens=max_new_tokens),
+            total=len(prompts),
+            desc="gateway",
+            unit="req",
+        ):
+            gens[idx] = gen
         empty = sum(1 for g in gens if not g.text)
         if empty:
             logger.warning(

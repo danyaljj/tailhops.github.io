@@ -12,8 +12,8 @@
 
 # comptail eval: run OLMo-2 base over the whole data (2-hop + both single-hop
 # controls, DIRECT condition), freeze per-item correctness to
-# data/results_{2wiki,musique}.jsonl, then join to the frequency tables and
-# render the accuracy-vs-frequency figures. Queue with:
+# data/results_{dataset}.jsonl, then join to the popularity tables and
+# render the accuracy-vs-popularity figures. Queue with:
 #   sbatch scripts/run_eval.slurm
 
 set -euo pipefail
@@ -49,30 +49,28 @@ export PATH="$CUDA_HOME/bin:$PATH"
 
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader || true
 
-# Dataset to eval; defaults to the natural-language benchmarks. Pass a name to
-# target one: sbatch scripts/run_eval.slurm wd_advisor_stratified
+# Dataset to eval; `all` is the base (non-factorial) pool. Pass a name to target
+# one: sbatch scripts/run_eval.slurm wd_birthplace_stratified
 DATASET="${1:-all}"
 
 # 1) Eval: batched vLLM pass -> data/results_{ds}.jsonl
 echo ">>> running eval (OLMo-2 base, DIRECT, vLLM) on: $DATASET"
-python scripts/run_eval.py --dataset "$DATASET" --backend vllm --gpu-mem 0.90
+python -m comptail.eval.runner --dataset "$DATASET" --backend vllm --gpu-mem 0.90
 
-# 2) Figures: the templated wd_* datasets use the popularity figure; the
-# natural-language benchmarks use the four frequency figures. Skip both when
-# the two families' figure scripts don't cover $DATASET.
+# 2) Figures: the templated wd_* datasets use the popularity figure. `all` mirrors
+# run_eval.py's default. The f_*-axis figures (the acc-vs-fanswer, acc-vs-freq-3panel
+# and acc-heatmap subcommands) read the pageview table's mirrored f_* columns and
+# stay a manual step.
 echo ">>> rendering figures"
 case "$DATASET" in
-  wd_*)
-    python scripts/plot_acc_vs_popularity.py --dataset "$DATASET"
+  all)
+    python -m comptail.analysis.plots acc-vs-popularity --dataset wd_birthplace
     ;;
-  2wiki|musique|all)
-    python scripts/plot_acc_longtail_vs_dense.py --dataset all
-    python scripts/plot_acc_vs_fanswer.py --dataset all
-    python scripts/plot_acc_vs_freq_3panel.py --dataset all
-    python scripts/plot_acc_heatmap_fbridge_fanswer.py --dataset all
+  wd_*)
+    python -m comptail.analysis.plots acc-vs-popularity --dataset "$DATASET"
     ;;
   *)
-    echo "no figure script for dataset '$DATASET'; skipping figures"
+    echo "no figure for dataset '$DATASET'; skipping figures"
     ;;
 esac
 

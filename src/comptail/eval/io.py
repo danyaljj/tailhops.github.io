@@ -1,9 +1,5 @@
-"""Frozen-eval persistence: `ItemResult`s <-> jsonl.
-
-The eval stage produces the *dependent* variables — per-item 2-hop / single-hop
-correctness. This module freezes them to disk (one JSON object per line) so
-`analysis` can join them to the frequency table on `item_id` without re-running
-the model. Mirrors `data.dataset` for `TwoHopItem`s.
+"""Frozen-eval persistence: `ItemResult`s <-> jsonl, so `analysis` can join on `item_id` without re-
+running the model.
 """
 
 from __future__ import annotations
@@ -12,7 +8,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
-from comptail.eval.runner import HopTrace, ItemResult, ItemTrace
+from comptail.eval.runner import HopTrace, ItemResult, ItemTrace, SearchCall
 
 
 def result_to_dict(r: ItemResult) -> dict:
@@ -68,9 +64,8 @@ def load_results(path: str | Path) -> list[ItemResult]:
 
 
 # --- raw reasoning traces (inspection-only, kept out of the results table) ----
-# One JSON object per item, each with the three per-hop raw generations. This is a
-# separate artifact from results_*.jsonl: it is large (full <think> traces) and the
-# analysis join never reads it, so freezing it here keeps the scored table lean.
+# A separate artifact from results_*.jsonl, since full traces are large and the join never reads
+# them.
 def trace_to_dict(t: ItemTrace) -> dict:
     return {
         "item_id": t.item_id,
@@ -86,11 +81,36 @@ def trace_to_dict(t: ItemTrace) -> dict:
                 "extracted": h.extracted,
                 "correct": h.correct,
                 "n_gen_tokens": h.n_gen_tokens,
+                "n_thinking_tokens": h.n_thinking_tokens,
                 "trace_closed": h.trace_closed,
+                "n_turns": h.n_turns,
+                # Omitted entirely for single-pass runs, keeping their traces byte-identical.
+                **({"searches": [_search_to_dict(s) for s in h.searches]} if h.searches else {}),
+                **({"final_text": h.final_text} if h.final_text else {}),
             }
             for h in t.hops
         ],
     }
+
+
+def _search_to_dict(s: SearchCall) -> dict:
+    return {
+        "turn": s.turn,
+        "query": s.query,
+        "results": list(s.results),
+        "gold_in_snippets": s.gold_in_snippets,
+        "ok": s.ok,
+    }
+
+
+def _search_from_dict(d: dict) -> SearchCall:
+    return SearchCall(
+        turn=int(d["turn"]),
+        query=d["query"],
+        results=tuple(d.get("results", ())),
+        gold_in_snippets=bool(d.get("gold_in_snippets", False)),
+        ok=bool(d.get("ok", True)),
+    )
 
 
 def trace_from_dict(d: dict) -> ItemTrace:
@@ -108,7 +128,13 @@ def trace_from_dict(d: dict) -> ItemTrace:
                 extracted=h["extracted"],
                 correct=bool(h["correct"]),
                 n_gen_tokens=int(h["n_gen_tokens"]),
+                # Zero, not a guess, in traces written before the split (see CLAUDE.md).
+                n_thinking_tokens=int(h.get("n_thinking_tokens", 0)),
                 trace_closed=bool(h.get("trace_closed", "</think>" in h["text"])),
+                n_turns=int(h.get("n_turns", 1)),
+                # Absent in every single-pass trace file, hence the empty default.
+                searches=[_search_from_dict(s) for s in h.get("searches", [])],
+                final_text=h.get("final_text", ""),
             )
             for h in d["hops"]
         ],
