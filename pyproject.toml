@@ -6,14 +6,13 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 dependencies = [
-    "requests>=2.31",       # infini-gram hosted API client
+    "requests>=2.31",       # Wikidata / pageviews HTTP client
     "pandas>=2.2",          # frequency / penalty tables
     "pyarrow>=15",          # parquet cache + table io
     "scipy>=1.11",          # Spearman correlations
     "statsmodels>=0.14",    # regressions (penalty ~ f(bridge) | assoc)
     "matplotlib>=3.8",      # figures
     "tqdm>=4.66",
-    "datasets>=2.19",       # load 2WikiMultihopQA + MuSiQue from the HF Hub
     "torch>=2.2",           # model runtime backend
     "transformers>=4.40",   # HF backend + tokenizers
     "vllm>=0.5",            # throughput + token logprobs for the calibration diagnostic
@@ -51,6 +50,6 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-q"
 markers = [
-    "network: test requires network access (HF Hub / infini-gram API)",
+    "network: test requires network access (Wikidata / pageviews API)",
     "model: test requires a downloaded model + eval extras",
 ]
