@@ -1,22 +1,6 @@
 #!/usr/bin/env python3
-"""One-shot repair for bare-QID labels in frozen templated `TwoHopItem` files.
-
-The WDQS label service intermittently returns the bare QID (e.g. "Q42") instead
-of an entity's label; that leaked into `Entity.name` and, via the templates, into
-the question text ("Where was Q42 born?"). See `scripts/validate_items.py` for the
-audit. The builder is now fixed at the source (`data/templated._entity_from_binding`),
-but the already-frozen jsonl artifacts still carry the defect — this backfills them.
-
-For every entity whose `name` is a bare QID, the name is replaced with the reliable
-enwiki title (`wiki_title`, which comes from a different SPARQL binding and is
-correct), and the templated `question`/`sub_q_a`/`sub_q_b` are re-rendered from the
-schema so the fix propagates into the question surface. Rows are rewritten through
-the canonical `dump_items` serializer, so unchanged rows stay byte-identical.
-
-Usage:
-    python scripts/repair_item_labels.py                 # repair data/items_wd_*.jsonl in place
-    python scripts/repair_item_labels.py --dry-run       # report only, write nothing
-    python scripts/repair_item_labels.py <files...>
+"""One-shot repair for bare-QID labels in frozen templated `TwoHopItem` files, backfilling each name
+from its enwiki title and re-rendering the templated questions.
 """
 
 from __future__ import annotations
@@ -52,8 +36,7 @@ def repair_item(item: TwoHopItem) -> tuple[TwoHopItem, list[str]]:
     kw: dict = {"head": head, "bridge": bridge, "answer": answer}
     schema = SCHEMAS.get(item.dataset)
     if schema is not None:
-        # head.name feeds question + sub_q_a; bridge.name feeds sub_q_b. Re-render
-        # all three (unchanged ones come out identical) so no QID survives in text.
+        # Re-render all three (unchanged ones come out identical) so no QID survives in text.
         kw["question"] = schema.question(head.name)
         kw["sub_q_a"] = schema.sub_q_a(head.name)
         kw["sub_q_b"] = schema.sub_q_b(bridge.name)

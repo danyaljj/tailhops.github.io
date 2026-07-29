@@ -1,10 +1,4 @@
-"""The canonical unit of analysis: a 2-hop item with its head/bridge/answer.
-
-Both 2WikiMultihopQA and MuSiQue are normalized into `TwoHopItem` so the rest
-of the pipeline is dataset-agnostic. The single-hop sub-questions (`sub_q_a`,
-`sub_q_b`) are what make the compositional penalty measurable — MuSiQue ships
-them directly; for 2Wiki they are templated from the extracted triples.
-"""
+"""The canonical unit of analysis: a 2-hop item with its head/bridge/answer."""
 
 from __future__ import annotations
 
@@ -13,14 +7,12 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Entity:
-    """A surface entity plus its aliases (for infini-gram OR expansion)."""
+    """A surface entity plus its aliases (for surface-form OR expansion)."""
 
     name: str
     qid: str | None = None          # Wikidata id when known
     aliases: tuple[str, ...] = ()   # populated by freq.aliases
-    # Canonical English-Wikipedia page title, kept separate from `name` because
-    # the pageviews instrument keys on the exact title (e.g. "Mercury (element)")
-    # while `name` is the clean question surface form. None -> fall back to name.
+    # Exact page title the pageviews instrument keys on; None -> fall back to name.
     wiki_title: str | None = None
 
     def surface_forms(self) -> tuple[str, ...]:
@@ -33,15 +25,12 @@ class Entity:
 
 @dataclass(frozen=True)
 class TwoHopItem:
-    """One 2-hop question, normalized across datasets.
-
-    Slots follow the plan: `head` is named in the question, `bridge` is the
-    intermediate entity the model must produce on its own, `answer` is the
-    final target.
+    """One 2-hop question: `head` is named, `bridge` is the unstated intermediate, `answer` is the
+    target.
     """
 
     item_id: str
-    dataset: str                    # "2wiki" | "musique"
+    dataset: str                    # e.g. "wd_birthplace"
     question: str
     head: Entity
     bridge: Entity
@@ -51,7 +40,7 @@ class TwoHopItem:
     sub_q_a: str | None = None
     sub_q_b: str | None = None
 
-    # 2Wiki reasoning type ("bridge"/"inference"/...) — used to filter.
+    # Item provenance/shape tag (e.g. "2hop_template") — used to filter.
     reasoning_type: str | None = None
 
     aliases_expanded: bool = field(default=False, compare=False)

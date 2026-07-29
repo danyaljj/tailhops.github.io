@@ -1,54 +1,50 @@
-"""Templated 2-hop dataset construction from the Wikidata Query Service.
-
-Unlike the natural-language loaders (2Wiki / MuSiQue), this stage *manufactures*
-items: it holds a single question **template** fixed and perturbs only the
-entities, so any downstream accuracy difference is attributable to entity
-popularity rather than phrasing (the PopQA / GSM-Symbolic recipe, lifted to two
-hops). A ``ChainSchema`` pins the two Wikidata relations and the surface
-templates; a SPARQL query enumerates every clean ``head -> bridge -> answer``
-chain; each row becomes a fully-populated :class:`TwoHopItem`.
-
-Flagship schema ``wd_advisor``:
-
-    Q: "Who was the doctoral advisor of the author of [WORK]?"
-    head   = [WORK]          --author (P50)-->   bridge = author  (unstated)
-    bridge = author          --advisor (P184)--> answer = advisor (the tail axis)
-
-The SPARQL enforces clean single-valued gold server-side (the work has exactly
-one author; the author exactly one advisor) and requires an English-Wikipedia
-sitelink on all three entities — needed both so the entities are recognizable and
-so the pageviews instrument has a title to count. Labels + altLabels + the enwiki
-title come straight from Wikidata, so items are emitted already alias-expanded
-(``aliases_expanded=True``); the Wikipedia-redirect alias stage is skipped.
-
-This module is import-safe and testable: the row->item mapping is pure
-(:func:`binding_to_item`), and only :func:`run_sparql` / :func:`build_items` touch
-the network.
+"""Templated 2-hop dataset construction: a fixed question template over SPARQL-enumerated Wikidata
+chains, so accuracy differences track entity popularity rather than phrasing.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
 
-from comptail.config import ALIAS_MAX, WDQS_TIMEOUT_S, WDQS_URL, WDQS_USER_AGENT
+from comptail.config import (
+    ALIAS_MAX,
+    DATA_DIR,
+    WDQS_ENUM_TIMEOUT_S,
+    WDQS_ENUM_URL,
+    WDQS_TIMEOUT_S,
+    WDQS_URL,
+    WDQS_USER_AGENT,
+)
+from comptail.data.dataset import dump_items
 from comptail.data.schema import Entity, TwoHopItem
 
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 _MAX_RETRIES = 5
 _ENWIKI = "https://en.wikipedia.org/"
+# Past this query length, switch GET -> POST to stay under endpoint URI limits.
+_POST_THRESHOLD_CHARS = 2000
+# Entities per alias query: bounds the VALUES block independently of chain batch size.
+_ALIAS_CHUNK = 1500
+
+# Declared explicitly because QLever, unlike WDQS, does not predefine them.
+_PREFIXES = """PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX schema: <http://schema.org/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+"""
 
 
 @dataclass(frozen=True)
 class ChainSchema:
-    """A fixed 2-hop template: two Wikidata relations + the surface strings.
-
-    ``head --r1_pid--> bridge --r2_pid--> answer``. The templates take entity
-    *names* (clean rdfs labels) and produce the 2-hop question and its two
-    single-hop controls. New schemas (founder/place-of-death, etc.) are just new
-    instances — the builder and SPARQL are schema-driven.
+    """A fixed 2-hop template — ``head --r1_pid--> bridge --r2_pid--> answer`` plus the surface
+    strings.
     """
 
     key: str
@@ -58,26 +54,12 @@ class ChainSchema:
     sub_q_a_tmpl: str
     sub_q_b_tmpl: str
     reasoning_type: str = "2hop_template"
-    # Which hop to anchor the SPARQL on — WDQS is order-sensitive, so we must lead
-    # with the *selective* triple. "r2" is right when the 2nd relation is rare
-    # (advisor P184, ~14k edges); "r1" leads with the work + its author, right when
-    # the 2nd relation is ubiquitous (place of birth P19, ~10M edges) and anchoring
-    # on it would scan the whole graph and time out.
+    # Which hop to anchor the SPARQL on: WDQS is order-sensitive, so lead with the
+    # selective triple ("r2" when the 2nd relation is rare, "r1" when it is ubiquitous).
     lead: str = "r2"
-    # Enforce single-valued gold (one bridge per head, one answer per bridge) with
-    # a SPARQL ``FILTER NOT EXISTS``. Cheap when anchored on a rare relation, but a
-    # per-row correlated subquery that times WDQS out when streaming millions of
-    # P50 edges — so the P19 schema sets this False and single-valuedness is
-    # enforced in Python instead (:func:`items_from_bindings`), which is safe
-    # either way (a no-op when the query already guarantees it).
+    # Enforce single-valued gold in SPARQL; set False when the guard is too expensive
+    # and let :func:`items_from_bindings` enforce it in Python instead.
     enforce_single: bool = True
-    # Which entity the diverse builder de-clusters on so its pageviews aren't
-    # dominated by a few hubs. "bridge": one item per author (birthplace — a
-    # prolific author's whole catalogue would otherwise collapse onto one place).
-    # "answer": one item per answer entity (advisor — a famous advisor with many
-    # students would otherwise swamp the tail); reproduces the true distinct-answer
-    # popularity distribution.
-    diversify_by: str = "bridge"
 
     def question(self, work_name: str) -> str:
         return self.question_tmpl.format(work=work_name)
@@ -89,12 +71,8 @@ class ChainSchema:
         return self.sub_q_b_tmpl.format(author=author_name)
 
     def sparql(self, limit: int | None = None, offset: int = 0) -> str:
-        """SPARQL enumerating clean chains with enwiki sitelinks on all 3 nodes.
-
-        The WHERE-clause ordering is chosen by ``lead`` so WDQS starts from the
-        selective triple (see the field docstring); the single-valued
-        ``FILTER NOT EXISTS`` guards and the enwiki-sitelink requirements are
-        identical either way.
+        """SPARQL enumerating clean chains with enwiki sitelinks on all 3 nodes, ordered by
+        ``lead``.
         """
         r1_guard = (
             f"\n  FILTER NOT EXISTS {{ ?head wdt:{self.r1_pid} ?bridge2 . "
@@ -121,13 +99,10 @@ class ChainSchema:
             f"schema:name ?answerTitle ."
         )
         if self.lead == "r1":
-            # Lead with the r1 relation (works-with-an-author, indexed), walk out to
-            # the 2nd relation, THEN filter by enwiki. The sitelink triples stay
-            # last so they test already-bound entities instead of scanning all ~6M
-            # enwiki articles up front.
+            # Sitelink triples stay last so they test bound entities rather than scanning enwiki.
             blocks = [r1, r2, head_art, bridge_art, answer_art]
         else:
-            # Anchor on the rare 2nd relation (the advisor default, P184 ~14k).
+            # Anchor on the 2nd relation — right when it is the rare, selective one.
             blocks = [r2, r1, head_art, bridge_art, answer_art]
         body = "\n".join(blocks)
         tail = ""
@@ -146,23 +121,8 @@ WHERE {{
 """
 
 
-ADVISOR_SCHEMA = ChainSchema(
-    key="wd_advisor",
-    r1_pid="P50",   # author
-    r2_pid="P184",  # doctoral advisor
-    question_tmpl="Who was the doctoral advisor of the author of {work}?",
-    sub_q_a_tmpl="Who was the author of {work}?",
-    sub_q_b_tmpl="Who was the doctoral advisor of {author}?",
-    diversify_by="answer",  # de-cluster on the advisor so famous hubs don't swamp
-)
-
-# Companion schema: same head->author hop, but the second hop is *place of birth*
-# (P19). Unlike a doctoral advisor (a prominent hub), a birthplace is a structural
-# leaf — settlements run from megacities to hamlets and every one carries an enwiki
-# stub, so the answer axis reaches the deep tail the advisor answers cannot. The
-# head is deliberately *not* filtered to obscure: head, bridge and answer each need
-# to span tail->dense so the analysis can attribute an accuracy discount to the
-# right entity (see analysis/stratification.py).
+# Place of birth (P19) is a structural leaf spanning megacities to hamlets, so the
+# answer axis reaches the deep tail while head and bridge stay unfiltered.
 BIRTHPLACE_SCHEMA = ChainSchema(
     key="wd_birthplace",
     r1_pid="P50",  # author
@@ -174,7 +134,7 @@ BIRTHPLACE_SCHEMA = ChainSchema(
     enforce_single=False,  # NOT EXISTS over millions of P50 edges times WDQS out
 )
 
-SCHEMAS = {s.key: s for s in (ADVISOR_SCHEMA, BIRTHPLACE_SCHEMA)}
+SCHEMAS = {s.key: s for s in (BIRTHPLACE_SCHEMA,)}
 
 
 # --- pure row -> item mapping (no network) -----------------------------------
@@ -190,10 +150,8 @@ def _is_bare_qid(s: str) -> bool:
 
 
 def _aliases_from_altlabel(alt: str | None, canonical: str) -> tuple[str, ...]:
-    """Split the label service's comma-joined altLabel string into unique forms.
-
-    Drops the canonical name (already `Entity.name`) and caps at ``ALIAS_MAX`` so
-    downstream OR-queries stay bounded, mirroring the infini-gram alias path.
+    """Split the label service's comma-joined altLabel string into unique forms, capped at
+    ``ALIAS_MAX``.
     """
     if not alt:
         return ()
@@ -214,12 +172,9 @@ def _entity_from_binding(binding: dict, prefix: str) -> Entity:
     name = _val(binding, f"{prefix}Label") or ""
     uri = _val(binding, prefix) or ""
     title = _val(binding, f"{prefix}Title")
-    # The WDQS label service intermittently fails to attach a label (notably for
-    # VALUES-bound variables) and returns the bare QID as the "label" — which then
-    # leaks into the templated question ("Where was Q42 born?"). The enwiki title
-    # comes from a different binding (schema:name, not the label service) and is
-    # reliable, so fall back to it; only if that's missing too keep the raw QID.
-    if _is_bare_qid(name):
+    # Both endpoints can return a missing or bare-QID label, so fall back to the
+    # reliably-bound enwiki title rather than leak "Where was Q42 born?" into a question.
+    if not name or _is_bare_qid(name):
         name = title or name
     return Entity(
         name=name,
@@ -230,10 +185,8 @@ def _entity_from_binding(binding: dict, prefix: str) -> Entity:
 
 
 def binding_to_item(binding: dict, schema: ChainSchema) -> TwoHopItem | None:
-    """Map one SPARQL result row to a fully-populated ``TwoHopItem``.
-
-    Returns None if the head entity has no QID (can't form a stable item_id) or
-    any of the three names is empty (an unlabelled node we can't template on).
+    """Map one SPARQL result row to a ``TwoHopItem``, or None if the head has no QID or any name is
+    empty.
     """
     head = _entity_from_binding(binding, "head")
     bridge = _entity_from_binding(binding, "bridge")
@@ -255,15 +208,9 @@ def binding_to_item(binding: dict, schema: ChainSchema) -> TwoHopItem | None:
 
 
 def items_from_bindings(bindings: Iterable[dict], schema: ChainSchema) -> list[TwoHopItem]:
-    """Map rows to items, enforcing single-valued gold, de-duped on item_id.
-
-    Single-valuedness (one bridge per head, one answer per bridge) is enforced
-    here rather than always in SPARQL: schemas whose 2nd relation is ubiquitous
-    (P19) drop the expensive ``FILTER NOT EXISTS`` and rely on this pass instead.
-    A head with more than one distinct bridge — or a bridge with more than one
-    distinct answer — anywhere in the result set is ambiguous gold and dropped
-    entirely. For a schema that already guarantees uniqueness server-side every
-    group is a singleton, so this is a no-op.
+    """Map rows to items de-duped on item_id, dropping any head or bridge with ambiguous (multi-
+    valued)
+    gold.
     """
     from collections import defaultdict
 
@@ -296,21 +243,28 @@ def run_sparql(
     timeout_s: float = WDQS_TIMEOUT_S,
     session: requests.Session | None = None,
 ) -> list[dict]:
-    """Run a SPARQL SELECT against WDQS, returning the raw result bindings."""
+    """Run a SPARQL SELECT and return the raw bindings, switching GET -> POST for long queries."""
     import time
 
     sess = session or requests.Session()
     headers = {"User-Agent": user_agent, "Accept": "application/sparql-results+json"}
+    post = len(query) > _POST_THRESHOLD_CHARS
     backoff = 1.0
     last_status = 0
     for attempt in range(_MAX_RETRIES + 1):
-        # A heavy query can make WDQS drop the socket ("Remote end closed
-        # connection") — a transport error, not an HTTP status. Treat it like a
-        # retryable status and back off, so a single blip doesn't kill the build.
+        # A heavy query can drop the socket, so treat that transport error as retryable.
         try:
-            resp = sess.get(
-                url, params={"query": query, "format": "json"}, headers=headers, timeout=timeout_s
-            )
+            if post:
+                resp = sess.post(
+                    url, data={"query": query}, headers=headers, timeout=timeout_s
+                )
+            else:
+                resp = sess.get(
+                    url,
+                    params={"query": query, "format": "json"},
+                    headers=headers,
+                    timeout=timeout_s,
+                )
         except requests.exceptions.RequestException:
             if attempt >= _MAX_RETRIES:
                 raise
@@ -319,9 +273,7 @@ def run_sparql(
             continue
         if resp.status_code not in _RETRY_STATUSES:
             resp.raise_for_status()
-            # A slow query can be answered with a 200 whose body is truncated
-            # mid-stream, so json() raises on a stray control char / cut object.
-            # That's transient — retry it like a dropped socket rather than dying.
+            # A slow query can return a truncated 200 whose body fails to parse; retry it.
             try:
                 return resp.json()["results"]["bindings"]
             except (ValueError, KeyError):
@@ -340,52 +292,40 @@ def run_sparql(
 
 
 def build_items(
-    schema: ChainSchema = ADVISOR_SCHEMA,
+    schema: ChainSchema = BIRTHPLACE_SCHEMA,
     limit: int | None = None,
     session: requests.Session | None = None,
 ) -> list[TwoHopItem]:
-    """Enumerate clean chains for a schema and return normalized items.
-
-    ``limit`` bounds the candidate pool (a SPARQL ``LIMIT``); the popularity-
-    balanced evaluation subset is selected later by
-    ``scripts/stratify_by_popularity.py``, so this pool can be larger than the
-    final target.
+    """Enumerate clean chains for a schema and return normalized items, with ``limit`` bounding the
+    pool.
     """
     bindings = run_sparql(schema.sparql(limit=limit), session=session)
     return items_from_bindings(bindings, schema)
 
 
-# Occupation QID used to bound the author (bridge) pool in the diverse builder.
-WRITER_QID = "Q36180"  # "writer"
-
-
 def _distinct_bridge_qids(
-    schema: ChainSchema, author_type_qid: str, limit: int, session: requests.Session
+    schema: ChainSchema,
+    limit: int | None = None,
+    session: requests.Session | None = None,
 ) -> list[str]:
-    """Enumerate distinct qualifying bridges (authors), popularity-agnostic.
-
-    Anchored on ``P106 = author_type_qid`` (a bounded, indexed human set) so WDQS
-    never scans the ~10M-edge P19 graph. Requires the bridge to have an enwiki page
-    and at least one enwiki-backed r2 target (so a full chain can be formed).
-
-    Deliberately NOT ``SELECT DISTINCT``: DISTINCT forces WDQS to materialize the
-    whole distinct set *before* the LIMIT (no early-stop), which streams tens of
-    thousands of rows and gets truncated. Instead ``LIMIT`` caps the streamed rows
-    and Python de-dupes (order-preserving). The slice is index-ordered, not
-    popularity-ordered — the point is *breadth of distinct authors*; the popularity
-    sweep itself comes later from stratification over the pageviews.
+    """Enumerate **every** distinct bridge whose full chain can be formed, via QLever and
+    without a ``LIMIT`` — QID order is fame order, so a bounded pool silently samples the
+    head of the Zipf curve and ``limit`` is for smoke tests only.
     """
-    query = f"""
-SELECT ?bridge WHERE {{
-  ?bridge wdt:P106 wd:{author_type_qid} .
-  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> .
+    tail = f"\nLIMIT {int(limit)}" if limit is not None else ""
+    query = _PREFIXES + f"""
+SELECT DISTINCT ?bridge WHERE {{
+  ?head wdt:{schema.r1_pid} ?bridge .
+  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> .
   ?bridge wdt:{schema.r2_pid} ?answer .
+  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> .
   ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> .
-}}
-LIMIT {int(limit)}
+}}{tail}
 """
     seen: dict[str, None] = {}
-    for r in run_sparql(query, session=session):
+    for r in run_sparql(
+        query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session
+    ):
         qid = _qid_from_uri(_val(r, "bridge") or "")
         if qid:
             seen.setdefault(qid, None)
@@ -393,14 +333,8 @@ LIMIT {int(limit)}
 
 
 def _chain_sparql_for(schema: ChainSchema, anchor_var: str, qids: list[str]) -> str:
-    """Full head/bridge/answer chain rows for a fixed VALUES set of ``anchor_var``.
-
-    Same SELECT shape as :meth:`ChainSchema.sparql`, so :func:`items_from_bindings`
-    maps it unchanged. Bounding ``?bridge`` or ``?answer`` by VALUES keeps each
-    query cheap regardless of how ubiquitous r2 is. When ``enforce_single`` the
-    single-valued ``FILTER NOT EXISTS`` guards are included here too — needed for an
-    answer anchor, since a bridge's *other* target may fall outside the VALUES set
-    and so escape the Python single-valued check.
+    """Full chain rows for a fixed VALUES set of ``anchor_var``, in the same SELECT shape as
+    :meth:`ChainSchema.sparql`.
     """
     values = " ".join(f"wd:{q}" for q in qids)
     r1_guard = (
@@ -429,103 +363,226 @@ WHERE {{
 """
 
 
-def _distinct_answer_qids(schema: ChainSchema, limit: int, session: requests.Session) -> list[str]:
-    """Enumerate distinct enwiki-linkable answer entities (e.g. advisors).
-
-    Used when the schema de-clusters on the answer. Anchored on r2, which for such
-    schemas is rare (advisor P184 ~14k edges), so the distinct set is small and
-    ``SELECT DISTINCT`` is safe (unlike the ubiquitous-r2 bridge path).
+def _alias_map_qlever(qids: Iterable[str], session: requests.Session | None) -> dict[str, str]:
+    """``{qid: "alias1, alias2, …"}`` from QLever, queried per entity so aliases stay linear rather
+    than a cross product.
     """
-    query = f"""
-SELECT DISTINCT ?answer WHERE {{
-  ?bridge wdt:{schema.r2_pid} ?answer .
-  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> .
-}}
-LIMIT {int(limit)}
+    qids = list(qids)
+    out: dict[str, str] = {}
+    for i in range(0, len(qids), _ALIAS_CHUNK):
+        chunk = qids[i : i + _ALIAS_CHUNK]
+        values = " ".join(f"wd:{q}" for q in chunk)
+        query = _PREFIXES + f"""
+SELECT ?e (GROUP_CONCAT(DISTINCT ?a; separator=", ") AS ?alt) WHERE {{
+  VALUES ?e {{ {values} }}
+  ?e skos:altLabel ?a . FILTER(LANG(?a) = "en")
+}} GROUP BY ?e
 """
-    seen: dict[str, None] = {}
-    for r in run_sparql(query, session=session):
-        qid = _qid_from_uri(_val(r, "answer") or "")
-        if qid:
-            seen.setdefault(qid, None)
-    return list(seen)
+        for r in run_sparql(
+            query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session
+        ):
+            qid = _qid_from_uri(_val(r, "e") or "")
+            alt = _val(r, "alt")
+            if qid and alt:
+                out[qid] = alt
+    return out
+
+
+def _chain_bindings_qlever(
+    schema: ChainSchema, qids: list[str], session: requests.Session | None = None
+) -> list[dict]:
+    """Chain rows for a VALUES set of bridges, from QLever, restitched into WDQS's row shape."""
+    values = " ".join(f"wd:{q}" for q in qids)
+    query = _PREFIXES + f"""
+SELECT ?head ?headLabel ?headTitle
+       ?bridge ?bridgeLabel ?bridgeTitle
+       ?answer ?answerLabel ?answerTitle
+WHERE {{
+  VALUES ?bridge {{ {values} }}
+  ?head wdt:{schema.r1_pid} ?bridge .
+  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> ; schema:name ?headTitle .
+  ?bridge wdt:{schema.r2_pid} ?answer .
+  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> ; schema:name ?bridgeTitle .
+  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> ; schema:name ?answerTitle .
+  OPTIONAL {{ ?head   rdfs:label ?headLabel   . FILTER(LANG(?headLabel)   = "en") }}
+  OPTIONAL {{ ?bridge rdfs:label ?bridgeLabel . FILTER(LANG(?bridgeLabel) = "en") }}
+  OPTIONAL {{ ?answer rdfs:label ?answerLabel . FILTER(LANG(?answerLabel) = "en") }}
+}}
+"""
+    rows = run_sparql(query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
+
+    ents = {
+        qid
+        for r in rows
+        for p in ("head", "bridge", "answer")
+        if (qid := _qid_from_uri(_val(r, p) or ""))
+    }
+    aliases = _alias_map_qlever(ents, session)
+    for r in rows:
+        for p in ("head", "bridge", "answer"):
+            qid = _qid_from_uri(_val(r, p) or "")
+            if qid and qid in aliases:
+                r[f"{p}AltLabel"] = {"type": "literal", "value": aliases[qid]}
+    return rows
+
+
+def attempted_bridge_qids(done_path: Path) -> set[str]:
+    """Bridge QIDs already tried by a previous pass, tracked separately from the items jsonl since
+    "attempted" != "produced an item".
+    """
+    if not done_path.exists():
+        return set()
+    with done_path.open(encoding="utf-8") as fh:
+        return {line.strip() for line in fh if line.strip()}
 
 
 def build_items_diverse(
     schema: ChainSchema = BIRTHPLACE_SCHEMA,
-    author_type_qid: str = WRITER_QID,
-    author_limit: int = 6000,
-    batch: int = 40,
-    per_bridge: int = 1,
+    out_path: Path | str | None = None,
+    *,
+    fresh: bool = False,
+    pool_limit: int | None = None,
+    batch: int = 500,
+    per_bridge: int | None = 1,
     session: requests.Session | None = None,
+    progress_every: int = 5,
 ) -> list[TwoHopItem]:
-    """Build a *bridge-diverse* pool: ~``per_bridge`` items per distinct author.
-
-    A plain ``LIMIT`` over a ubiquitous r2 (P19) clusters hard on a few prolific
-    famous authors (Shakespeare's whole catalogue -> Stratford), collapsing the
-    three popularity axes. This instead enumerates distinct authors (phase 1) and
-    fetches their chains in ``VALUES`` batches (phase 2), keeping only ``per_bridge``
-    item(s) per author so the head/bridge/answer axes actually vary. Single-valued
-    gold is still enforced by :func:`items_from_bindings` per batch.
+    """Build a *bridge-diverse* pool of ~``per_bridge`` items per distinct author (``None`` keeps
+    every chain, weighting authors by work count), resumable via ``out_path``'s jsonl +
+    ``.bridges_done`` checkpoints.
     """
     from collections import defaultdict
 
+    from comptail.data.dataset import item_to_dict, load_items
+
     sess = session or requests.Session()
-    bridges = _distinct_bridge_qids(schema, author_type_qid, author_limit, sess)
+    out_path = Path(out_path) if out_path is not None else None
+    done_path = out_path.with_suffix(".bridges_done") if out_path else None
+
+    if fresh and out_path and done_path:
+        out_path.unlink(missing_ok=True)
+        done_path.unlink(missing_ok=True)
+
+    # Prior progress: which authors were tried, and which item_ids already exist.
+    attempted: set[str] = attempted_bridge_qids(done_path) if done_path else set()
+    out: list[TwoHopItem] = (
+        load_items(out_path) if out_path and out_path.exists() else []
+    )
+    seen_ids: set[str] = {it.item_id for it in out}
     kept_per_bridge: dict[str | None, int] = defaultdict(int)
-    seen_ids: set[str] = set()
-    out: list[TwoHopItem] = []
-    for start in range(0, len(bridges), batch):
-        chunk = bridges[start : start + batch]
-        try:
-            bindings = run_sparql(_chain_sparql_for(schema, "bridge", chunk), session=sess)
-        except (requests.exceptions.RequestException, ValueError, RuntimeError) as exc:
-            # One oversized/slow batch (e.g. a hyper-prolific author) shouldn't sink
-            # the whole build; skip it and keep the authors we can.
-            print(f"  [warn] batch {start}-{start + len(chunk)} failed ({exc}); skipping")
-            continue
-        for item in items_from_bindings(bindings, schema):
-            if kept_per_bridge[item.bridge.qid] >= per_bridge or item.item_id in seen_ids:
+    for it in out:
+        kept_per_bridge[it.bridge.qid] += 1
+
+    bridges = _distinct_bridge_qids(schema, limit=pool_limit, session=sess)
+    todo = [q for q in bridges if q not in attempted]
+    n_batches = (len(todo) + batch - 1) // batch
+    print(f"  phase 1: {len(bridges):,} distinct authors")
+    if attempted:
+        print(
+            f"  resuming: {len(attempted):,} already attempted ({len(out):,} items on "
+            f"disk) — {len(todo):,} to go"
+        )
+    print(f"  phase 2: {len(todo):,} authors -> {n_batches:,} chain batches")
+
+    fh = out_path.open("a", encoding="utf-8") if out_path else None
+    dfh = done_path.open("a", encoding="utf-8") if done_path else None
+    failed: list[str] = []
+    try:
+        for i, start in enumerate(range(0, len(todo), batch)):
+            chunk = todo[start : start + batch]
+            try:
+                bindings = _chain_bindings_qlever(schema, chunk, session=sess)
+            except (requests.exceptions.RequestException, ValueError, RuntimeError) as exc:
+                # Deliberately NOT checkpointed: leaving these authors out of
+                # .bridges_done is what lets a rerun pick them up.
+                failed.extend(chunk)
+                print(
+                    f"  [warn] batch {i + 1}/{n_batches} failed ({str(exc)[:70]}); "
+                    f"will retry on rerun"
+                )
                 continue
-            kept_per_bridge[item.bridge.qid] += 1
-            seen_ids.add(item.item_id)
-            out.append(item)
+            for item in items_from_bindings(bindings, schema):
+                capped = per_bridge is not None and kept_per_bridge[item.bridge.qid] >= per_bridge
+                if capped or item.item_id in seen_ids:
+                    continue
+                kept_per_bridge[item.bridge.qid] += 1
+                seen_ids.add(item.item_id)
+                out.append(item)
+                if fh:
+                    fh.write(json.dumps(item_to_dict(item), ensure_ascii=False) + "\n")
+            if fh:
+                fh.flush()  # durable per batch: a kill loses at most one batch
+            if dfh:
+                dfh.write("".join(f"{q}\n" for q in chunk))
+                dfh.flush()
+            if progress_every and (i + 1) % progress_every == 0:
+                print(f"  phase 2: batch {i + 1:,}/{n_batches:,} — {len(out):,} items", flush=True)
+    finally:
+        if fh:
+            fh.close()
+        if dfh:
+            dfh.close()
+
+    if failed:
+        pct = 100 * len(failed) / max(len(bridges), 1)
+        print(
+            f"  [warn] {len(failed):,}/{len(bridges):,} authors ({pct:.1f}%) lost to failed "
+            f"batches — RERUN to recover them; the pool is incomplete until this is 0"
+        )
     return out
 
 
-def build_items_answer_diverse(
-    schema: ChainSchema = ADVISOR_SCHEMA,
-    answer_limit: int = 20000,
-    batch: int = 100,
-    per_answer: int = 1,
-    session: requests.Session | None = None,
-) -> list[TwoHopItem]:
-    """Build an *answer-diverse* pool: ~``per_answer`` items per distinct answer.
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--schema", choices=list(SCHEMAS), default="wd_birthplace")
+    ap.add_argument(
+        "--limit", type=int, default=None, help="cap the SPARQL candidate pool (default: all)"
+    )
+    ap.add_argument(
+        "--diverse", dest="diverse", action="store_true", default=None,
+        help="two-phase bridge-diverse builder (default: on when the schema's r2 is "
+             "ubiquitous, i.e. lead='r1')",
+    )
+    ap.add_argument("--no-diverse", dest="diverse", action="store_false")
+    ap.add_argument("--pool-limit", type=int, default=None,
+                    help="SMOKE TESTS ONLY: cap phase-1 authors. A capped pool is "
+                         "popularity-biased (the endpoint returns entities in QID order, "
+                         "i.e. famous-first) — never use it to build a real dataset")
+    ap.add_argument("--per-unit", type=int, default=1,
+                    help="items kept per author (bridge); 0 = keep ALL works. 1 makes "
+                         "items 1:1 with authors so the bridge axis is the true author "
+                         "density; 0 weights authors by notable-work count, which "
+                         "correlates with popularity (rho=+0.31) and so thins the tail")
+    ap.add_argument("--fresh", action="store_true",
+                    help="discard the existing items jsonl + resume checkpoint and rebuild")
+    args = ap.parse_args()
 
-    For advisor, a plain ``LIMIT`` over-samples famous advisors (a hub advises many
-    students, so their chains dominate) — the built pool then looks far more popular
-    than the true distinct-advisor distribution (median ~9.6k, 52% under 10k). This
-    enumerates distinct answers (phase 1) and fetches one author->work chain each in
-    ``VALUES`` batches (phase 2), reproducing that tail-heavy distribution.
-    """
-    from collections import defaultdict
+    schema = SCHEMAS[args.schema]
+    # Default the diverse path on when a plain LIMIT would clump on a few prolific authors.
+    diverse = (schema.lead == "r1") if args.diverse is None else args.diverse
+    out = DATA_DIR / f"items_{schema.key}.jsonl"
+    print(f"[{schema.key}] querying WDQS ({schema.r1_pid} -> {schema.r2_pid})"
+          f"{' [diverse by bridge]' if diverse else ''}…")
+    if diverse:
+        # Checkpoints per batch, so rerunning the same command resumes where it left off.
+        items = build_items_diverse(
+            schema, out_path=out, fresh=args.fresh,
+            pool_limit=args.pool_limit, per_bridge=args.per_unit or None,
+        )
+    else:
+        items = build_items(schema, limit=args.limit)
+        dump_items(items, out)
 
-    sess = session or requests.Session()
-    answers = _distinct_answer_qids(schema, answer_limit, sess)
-    kept_per_answer: dict[str | None, int] = defaultdict(int)
-    seen_ids: set[str] = set()
-    out: list[TwoHopItem] = []
-    for start in range(0, len(answers), batch):
-        chunk = answers[start : start + batch]
-        try:
-            bindings = run_sparql(_chain_sparql_for(schema, "answer", chunk), session=sess)
-        except (requests.exceptions.RequestException, ValueError, RuntimeError) as exc:
-            print(f"  [warn] batch {start}-{start + len(chunk)} failed ({exc}); skipping")
-            continue
-        for item in items_from_bindings(bindings, schema):
-            if kept_per_answer[item.answer.qid] >= per_answer or item.item_id in seen_ids:
-                continue
-            kept_per_answer[item.answer.qid] += 1
-            seen_ids.add(item.item_id)
-            out.append(item)
-    return out
+    n_ent = len(items) * 3
+    with_alias = sum(bool(e.aliases) for it in items for e in it.entities())
+    print(
+        f"[{schema.key}] wrote {len(items)} items -> {out}\n"
+        f"[{schema.key}] alias coverage: {with_alias}/{n_ent} entities "
+        f"({100 * with_alias / n_ent:.1f}% have >=1 Wikidata alias)"
+    )
+    for it in items[:5]:
+        print(f"  {it.item_id}: {it.question}  -> {it.answer.name}")
+
+
+if __name__ == "__main__":
+    main()

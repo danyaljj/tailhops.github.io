@@ -1,10 +1,5 @@
-"""Frozen-dataset persistence: `TwoHopItem`s <-> jsonl.
-
-The `data` stage normalizes benchmark rows to `TwoHopItem`s and expands aliases;
-this module freezes that result to disk (one JSON object per line) so it becomes
-a stable, reproducible artifact the eval reads without re-hitting the HF Hub or
-Wikipedia. `item_id` is preserved verbatim — it is the join key `analysis` uses
-to meet the frequency table.
+"""Frozen-dataset persistence: `TwoHopItem`s <-> jsonl, preserving `item_id` as the analysis join
+key.
 """
 
 from __future__ import annotations

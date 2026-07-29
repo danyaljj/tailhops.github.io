@@ -1,25 +1,7 @@
 #!/usr/bin/env python3
-"""Well-formedness audit for templated `TwoHopItem` jsonl datasets.
-
-Independent of the freq/eval instruments — this only checks that the *data*
-stage produced clean items: every entity carries a human-readable label (not a
-bare QID left over when the WDQS label service can't resolve one), the rendered
-question/sub-questions match their schema template, ids are consistent, and the
-chain is non-degenerate.
-
-The headline check is `qid_as_name`: when Wikidata has no English label for an
-entity, the WDQS label service returns the bare QID (e.g. "Q42") as the "label".
-That leaks into `Entity.name` and — because `sub_q_b` is templated from
-`bridge.name` (templated.py) — into the question text itself, e.g.
-"Where was Q42 born?". Such items are unanswerable and must be dropped or rebuilt.
-
-Usage:
-    python scripts/validate_items.py                     # all data/items_wd_*.jsonl
-    python scripts/validate_items.py data/items_wd_birthplace.jsonl
-    python scripts/validate_items.py --show 20 <files>   # more sample ids per check
-    python scripts/validate_items.py --write-clean       # also emit *_clean.jsonl
-
-Exit status is non-zero if any hard-error check fired (so it can gate a build).
+"""Well-formedness audit for templated `TwoHopItem` jsonl datasets, exiting non-zero on any hard
+error
+so it can gate a build.
 """
 
 from __future__ import annotations
@@ -93,8 +75,7 @@ def check_item(raw: dict, schema_key: str) -> list[tuple[str, str]]:
     if head_qid and raw["item_id"] != f"{raw['dataset']}-{head_qid}":
         out.append(("item_id_mismatch", f"{raw['item_id']} != {raw['dataset']}-{head_qid}"))
 
-    # Sub-questions must be present and match the schema template exactly. Skipped
-    # when a name is already flagged as a QID (garbage-in would falsely "match").
+    # Skipped when a name is already flagged as a QID, since garbage-in would falsely "match".
     clean_names = not any(n in ("qid_as_name", "empty_name") for n, _ in out)
     if schema is not None and clean_names:
         head_name = roles["head"]["name"]
