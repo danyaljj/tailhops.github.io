@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>comptail · relation explorer</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<header class="top" id="header-top">
+  <div class="brand">
+    <div class="brand-top">
+      <h1>relation explorer</h1>
+      <nav class="seg" id="pages">
+        <button type="button" data-page="chain" class="on">compose</button>
+        <button type="button" data-page="top">biggest pools</button>
+        <button type="button" data-page="walks">mined walks</button>
+      </nav>
+      <button class="ghost tiny collapse-btn" id="top-collapse" type="button"
+              title="Collapse the top bar to give the page below more room.">▾</button>
+    </div>
+    <p class="sub" id="sub-chain">Compose Wikidata relations into a chain skeleton, then ask QLever
+      what is actually left after the hops. Candidates are ranked from the <code>relgraph</code>
+      statistics; every pool size on this page is a measurement.</p>
+    <p class="sub" id="sub-top" hidden>Every chain the batch has measured, ranked by its real pool
+      within each chain length — longest chains first, since that is the reading the estimate
+      cannot do. Click a row to open it in the composer.</p>
+    <p class="sub" id="sub-walks" hidden>The paths real entities actually have, walked out of the
+      local index rather than proposed from the schema. Pick a relation to root the tree; every
+      node is one observed path, its counts a support and not an estimate. The tree reads both
+      ways: the columns left of the root are the hops that <em>arrive</em> at it, so the longest
+      chain is a backtrack rather than a guess at where one starts.</p>
+  </div>
+  <div class="calib" id="calib">
+    <div class="calib-head">pools already on the books — measured pool / per cell</div>
+    <div class="calib-rows" id="calib-rows"></div>
+    <div class="calib-note">Candidates are <strong>ranked</strong> by a heuristic, but no pool size
+      is shown until you measure it against QLever.</div>
+  </div>
+</header>
+
+<div class="page" id="page-chain">
+
+<section class="chainbar">
+  <!-- The whole question: the shape board once it branches, the single chain until then. -->
+  <div class="shape" id="shape" hidden>
+    <div class="shape-head">
+      <span class="shape-title" id="shape-title"></span>
+      <label class="combo">meets by
+        <select id="combinator">
+          <option value="compare">compare — the extremal leg's head answers</option>
+          <option value="intersect">intersect — the shared node answers</option>
+          <option value="join">join — the free leg's head answers</option>
+        </select>
+      </label>
+      <label class="combo" id="order-wrap">picking the
+        <select id="order">
+          <option value="min">earliest / smallest</option>
+          <option value="max">latest / largest</option>
+        </select>
+      </label>
+    </div>
+    <!-- One row per leg, and the row IS that leg's editor — there is no second copy below. -->
+    <div class="legs" id="legs"></div>
+    <p class="shape-note" id="shape-note"></p>
+    <!-- The combination is an edge of its own, so it is measured on its own rather than inferred
+         from the legs — which for a comparison is the only way to count its real tie rate. -->
+    <div class="shape-actions">
+      <button class="ghost primary" id="combine" type="button" hidden></button>
+      <span class="shape-measured" id="shape-measured"></span>
+    </div>
+  </div>
+  <div class="chain" id="chain"></div>
+  <div class="chain-actions">
+    <span class="verdict" id="verdict"></span>
+    <button class="ghost" id="branch" type="button"
+            title="Add a leg — a copy of the focused one, which is the homogeneous case in one
+click. The question then asks all of its legs at once.">+ add leg</button>
+    <button class="ghost primary" id="measure" type="button" hidden>measure for real</button>
+    <button class="ghost" id="screen" type="button" hidden>screen for per-cell</button>
+    <button class="ghost" id="build" type="button" hidden>build the pool</button>
+    <button class="ghost" id="clear" type="button">clear</button>
+  </div>
+</section>
+
+<section class="tiles" id="tiles"></section>
+
+<main class="grid">
+
+  <aside class="panel" id="panel-props">
+    <div class="panel-head">
+      <h2>properties</h2>
+      <span class="hint" id="props-count"></span>
+    </div>
+    <input class="search" id="prop-q" type="search" placeholder="search label or PID…"
+           autocomplete="off">
+    <label class="check"><input type="checkbox" id="show-all-props"> include datatypes that
+      cannot be a hop</label>
+    <label class="check"><input type="checkbox" id="show-unaskable"> include relations no English
+      question can ask about</label>
+    <div class="rows" id="prop-rows"></div>
+  </aside>
+
+  <section class="panel wide">
+    <div class="panel-head">
+      <h2 id="rank-title">continuations</h2>
+      <div class="controls">
+        <div class="seg" id="direction">
+          <button type="button" data-dir="next" class="on">extend →</button>
+          <button type="button" data-dir="prev">← lead in</button>
+        </div>
+        <label class="check"><input type="checkbox" id="show-rejected"> show rejected</label>
+        <select id="sort" title="The default is the real pool measured against the endpoint,
+unmeasured chains falling to the back in the order of the ranking heuristic — whose own value is
+never shown, because it is wrong by 3.6x-75x.">
+          <option value="measured">measured pool</option>
+          <option value="est_pool">best candidates first</option>
+          <option value="reach">reach</option>
+          <option value="objects">distinct values</option>
+          <option value="single">single-valued</option>
+          <option value="rows">usage</option>
+          <option value="label">label</option>
+        </select>
+      </div>
+    </div>
+    <input class="search" id="rank-q" type="search" placeholder="filter candidate hops…"
+           autocomplete="off">
+    <div class="tablewrap">
+      <table class="rank">
+        <thead>
+          <tr>
+            <th class="c-rank">#</th>
+            <th class="c-hop">hop</th>
+            <th class="num c-pool">pool</th>
+            <th class="num">reach</th>
+            <th class="num">single</th>
+            <th class="num">article</th>
+            <th class="num">values</th>
+            <th class="c-note">note</th>
+          </tr>
+        </thead>
+        <tbody id="rank-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <aside class="panel" id="panel-detail">
+    <div class="panel-head"><h2>chain detail</h2></div>
+    <nav class="tabs" id="tabs">
+      <button type="button" data-tab="template" class="on">template</button>
+      <button type="button" data-tab="classes">head classes</button>
+      <button type="button" data-tab="screen">screened</button>
+      <button type="button" data-tab="build">build</button>
+    </nav>
+    <div class="tabpanes">
+      <div class="pane on" id="tab-template"></div>
+      <div class="pane" id="tab-classes"></div>
+      <div class="pane" id="tab-screen"></div>
+      <div class="pane" id="tab-build"></div>
+    </div>
+  </aside>
+
+</main>
+
+</div><!-- /page-chain -->
+
+<div class="page" id="page-top" hidden>
+
+  <section class="topbar">
+    <div class="controls">
+      <input class="search inline" id="top-q" type="search" autocomplete="off"
+             placeholder="filter to chains using a relation…">
+      <select id="top-hops" title="Restrict to one chain length, or show every length at once."></select>
+      <select id="top-sort" title="How each length's board is ordered; the pool is a measurement,
+so this ranks real counts rather than the heuristic.">
+        <option value="pool">biggest pool</option>
+        <option value="bridges">most distinct bridges</option>
+        <option value="answers">most distinct answers</option>
+        <option value="concentration">least bridge concentration</option>
+        <option value="heads">most heads</option>
+        <option value="rows">most chain rows</option>
+        <option value="recent">most recently measured</option>
+      </select>
+      <select id="top-limit" title="Rows shown per chain length.">
+        <option value="10">top 10</option>
+        <option value="25" selected>top 25</option>
+        <option value="50">top 50</option>
+        <option value="100">top 100</option>
+      </select>
+      <label class="check"><input type="checkbox" id="top-clean"> only chains clearing the
+        structural gates</label>
+      <label class="check"><input type="checkbox" id="top-unaskable"> include chains crossing an
+        unaskable relation</label>
+      <label class="check">min pool
+        <input class="num-in" id="top-min" type="number" min="0" step="1000" placeholder="0"></label>
+      <button class="ghost" id="top-reload" type="button"
+              title="Re-read every measured*.csv, so a running batch shard's rows appear without a
+server restart.">reload</button>
+    </div>
+    <p class="hint" id="top-count"></p>
+  </section>
+
+  <section class="panel frontier">
+    <div class="panel-head">
+      <h2>the depth frontier</h2>
+      <span class="hint">the single biggest measured pool at each length, shortest first</span>
+    </div>
+    <div class="fcards" id="fcards"></div>
+  </section>
+
+  <div id="boards"></div>
+
+</div><!-- /page-top -->
+
+
+<div class="page" id="page-walks" hidden>
+
+  <section class="topbar">
+    <div class="controls">
+      <input class="search inline" id="walk-q" type="search" autocomplete="off"
+             placeholder="filter the roots to a relation…">
+      <select id="walk-class" title="The head class the counts are read under; the walk was
+stratified over classes, so folding them sums heads and takes the LARGEST answer count rather than
+adding two answer sets that are not disjoint."></select>
+      <select id="walk-sort" title="How each node picks the children it draws, the rest being
+counted as trimmed rather than dropped.">
+        <option value="answers">most distinct answers</option>
+        <option value="projected">most entries projected</option>
+        <option value="paths">most walk beyond it</option>
+        <option value="heads">most heads reached</option>
+        <option value="support">most observations</option>
+        <option value="coverage">widest share of sampled heads</option>
+        <option value="fanout">closest to one value per head</option>
+      </select>
+      <select id="walk-back" title="Levels of lead-in drawn ABOVE the root: the hops that ARRIVE
+at it, ranked and beamed exactly like its continuations. A publisher hop reads back to the book that
+has one, so the longest chain is a backtrack rather than a guess at where one starts.">
+        <option value="0">no lead-in</option>
+        <option value="1">1 hop in</option>
+        <option value="2" selected>2 hops in</option>
+        <option value="3">3 hops in</option>
+        <option value="4">4 hops in</option>
+      </select>
+      <select id="walk-depth" title="Levels drawn below the root; the mining itself reaches 12
+hops.">
+        <option value="1">1 level</option>
+        <option value="2">2 levels</option>
+        <option value="3">3 levels</option>
+        <option value="4">4 levels</option>
+        <option value="5">5 levels</option>
+        <option value="6">6 levels</option>
+        <option value="7">7 levels</option>
+        <option value="8" selected>8 levels</option>
+        <option value="9">9 levels</option>
+        <option value="10">10 levels</option>
+        <option value="11">11 levels</option>
+        <option value="12">12 levels</option>
+      </select>
+      <select id="walk-beam" title="Children drawn per node, which is the whole difference between
+a readable tree and 57 branches at the mean.">
+        <option value="3">3 branches</option>
+        <option value="6" selected>6 branches</option>
+        <option value="10">10 branches</option>
+        <option value="20">20 branches</option>
+      </select>
+      <label class="check"><input type="checkbox" id="walk-all"> include paths the mining gates
+        drop</label>
+    </div>
+    <p class="hint" id="walk-count"></p>
+  </section>
+
+  <section class="panel frontier" id="roots-panel">
+    <div class="panel-head">
+      <h2>start a walk at</h2>
+      <span class="hint">every relation a mined walk begins with, ranked by how much walk hangs off
+        it</span>
+      <button class="ghost tiny collapse-btn" id="roots-collapse" type="button"
+              title="Collapse the root picker so the tree can use the vertical room.">▾</button>
+    </div>
+    <div class="chips" id="walk-roots"></div>
+  </section>
+
+  <section class="panel walkpanel">
+    <div class="panel-head">
+      <h2 id="walk-title">the walk</h2>
+      <div class="crumbs" id="walk-crumbs"></div>
+      <div class="walkzoom">
+        <button class="ghost tiny" id="walk-zoom-out" type="button"
+                title="Draw the tree smaller, so more of it fits at once.">−</button>
+        <span class="hint" id="walk-zoom-level">100%</span>
+        <button class="ghost tiny" id="walk-zoom-in" type="button"
+                title="Draw the tree larger.">+</button>
+        <button class="ghost tiny" id="walk-zoom-reset" type="button"
+                title="Back to the tree's own size.">reset</button>
+      </div>
+      <button class="ghost tiny collapse-btn" id="walkside-collapse" type="button"
+              title="Hide the node detail panel so the tree can use the full width.">▸</button>
+    </div>
+    <div class="walkwrap" id="walkwrap">
+      <div class="walkgraph" id="walk-graph"></div>
+      <aside class="walkside" id="walk-node"></aside>
+    </div>
+  </section>
+
+  <section class="panel frontier">
+    <div class="panel-head">
+      <h2>what each level offers</h2>
+      <span class="hint">drawn against observed, the gap being what the beam trimmed</span>
+    </div>
+    <div class="fcards" id="walk-cards"></div>
+  </section>
+
+  <!-- Tree-adjacent first: what arrives at the root, then EVERY mined path under it, and only
+       then the drawn levels the tree already shows. -->
+  <div id="walk-leads"></div>
+  <div id="walk-fullboard"></div>
+  <div id="walk-boards"></div>
+
+</div><!-- /page-walks -->
+
+<footer class="foot">
+  <span id="foot-note"></span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
