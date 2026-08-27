@@ -10,13 +10,13 @@ import sys
 
 from comptail.eval.runner import EFFORT_LEVELS
 
-REASONING_MODEL_DEFAULT = "Qwen/Qwen3-8B"
+REASONING_MODEL_DEFAULT = "Qwen/Qwen3.5-9B"
 _RUN_EVAL = "comptail.eval.runner"
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", required=True, help="dataset name (e.g. wd_birthplace)")
+    ap.add_argument("--dataset", required=True, help="dataset name (e.g. work_author_birthplace)")
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     ap.add_argument(
         "--efforts",

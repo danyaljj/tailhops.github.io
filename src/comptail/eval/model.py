@@ -188,7 +188,7 @@ class VLLMBackend:
         self._llm = vllm.LLM(model=model, **kwargs)
 
     def _params(self, max_new_tokens: int, thinking_token_budget: Any = _UNSET):
-        # logprobs=1 gives the chosen token's logprob for conf_2hop; chat mode drops the
+        # logprobs=1 gives the chosen token's logprob for conf_full; chat mode drops the
         # newline stop because a reasoning trace spans many lines.
         cfg = sampling_config(
             chat=self.chat, enable_thinking=self.enable_thinking, model=self.model,
@@ -446,7 +446,7 @@ class OpenAIChatBackend:
         self.reasoning_summary = reasoning_summary
         self.max_completion_tokens = max_completion_tokens
         self.concurrency = max(1, concurrency)
-        # Off for a multi-line reply the caller has to read whole, e.g. the BrowseComp grader.
+        # Off for a multi-line reply the caller has to read whole.
         self.first_line_only = first_line_only
         # openai is an optional dep, so keep the import local (mirrors the vLLM/torch backends).
         import openai

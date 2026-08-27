@@ -10,7 +10,8 @@ import types
 
 import pytest
 
-from comptail.config import OPEN_BOOK, model_tag, out_path_for
+from comptail.config import OPEN_BOOK, model_tag
+from comptail.data.paths import out_path_for
 from comptail.eval.model import OpenAIChatBackend
 from comptail.eval.runner import _mean_logprob
 
@@ -225,40 +226,47 @@ def test_model_tag_slug():
 def test_the_plot_path_helper_matches_what_the_runners_write():
     # plots.run_results_path used to reimplement this; it now delegates to the one definition.
     from comptail.analysis.plots import run_results_path
-    assert run_results_path("wd_birthplace", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK) == (
-        out_path_for("wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK)
+    ds = "work_author_birthplace"
+    assert run_results_path(ds, "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK) == (
+        out_path_for(ds, "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK)
     )
 
 
 def test_out_path_openai_keys_on_model_and_effort():
-    p = out_path_for("wd_birthplace", "openai", "gpt-5-nano-2025-08-07", "minimal")
-    assert p.parts[-6:] == (
-        "results", "gpt-5-nano-2025-08-07", "wd_birthplace", "closed-book", "minimal",
-        "results_wd_birthplace.jsonl",
+    p = out_path_for("work_author_birthplace", "openai", "gpt-5-nano-2025-08-07", "minimal")
+    assert p.parts[-7:] == (
+        "results", "gpt-5-nano-2025-08-07", "2-hop", "work_author_birthplace", "closed-book",
+        "minimal", "results_work_author_birthplace.jsonl",
     )
 
 
-def test_out_path_inprocess_base_greedy_stays_flat():
-    # Base greedy run (no effort) keeps the flat legacy path.
-    p = out_path_for("wd_birthplace", "vllm", "allenai/OLMo-2-1124-7B", None)
-    assert p.name == "results_wd_birthplace.jsonl"
-    assert p.parent.name == "data"
+def test_out_path_inprocess_base_greedy_stays_in_the_pool_directory():
+    # Base greedy run (no effort) writes beside the items it read, not into the sweep tree.
+    p = out_path_for("work_author_birthplace", "vllm", "allenai/OLMo-2-1124-7B", None)
+    assert p.name == "results_work_author_birthplace.jsonl"
+    assert p.parts[-3:-1] == ("2-hop", "work_author_birthplace")
 
 
 def test_out_path_inprocess_reasoning_uses_model_effort_folder():
     # The --effort ladder shares the openai layout so sweeps don't overwrite each other.
-    p = out_path_for("wd_birthplace", "vllm", "google/gemma-4-E2B-it", "high")
-    assert p.parts[-6:] == (
-        "results", "google-gemma-4-e2b-it", "wd_birthplace", "closed-book", "high",
-        "results_wd_birthplace.jsonl",
+    p = out_path_for("work_author_birthplace", "vllm", "google/gemma-4-E2B-it", "high")
+    assert p.parts[-7:] == (
+        "results", "google-gemma-4-e2b-it", "2-hop", "work_author_birthplace", "closed-book",
+        "high", "results_work_author_birthplace.jsonl",
     )
+
+
+def test_the_sweep_tree_sorts_by_hop_like_the_data_tree():
+    # A 3-hop pool's results sit under 3-hop, so one model's runs read in chain-length order.
+    p = out_path_for("work_author_school_year", "vllm", "Qwen/Qwen3.5-9B", "high")
+    assert p.parts[-5:-3] == ("3-hop", "work_author_school_year")
 
 
 def test_each_condition_owns_a_directory_under_the_dataset_slug():
     # Both ladders sweep the same rung names, so only the condition dir keeps them apart.
-    closed = out_path_for("wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low")
+    closed = out_path_for("work_author_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low")
     openbk = out_path_for(
-        "wd_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK
+        "work_author_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low", condition=OPEN_BOOK
     )
     assert closed.parts[-3:-1] == ("closed-book", "low")
     assert openbk.parts[-3:-1] == ("open-book", "low")

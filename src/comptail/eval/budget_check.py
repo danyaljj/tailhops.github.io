@@ -9,11 +9,13 @@ import argparse
 import statistics
 import sys
 
-from comptail.config import DATA_DIR
 from comptail.data.dataset import load_items
+from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.paths import items_path
 from comptail.eval.model import VLLMBackend
 from comptail.eval.runner import (
     EFFORT_LEVELS,
+    FULL_HOP,
     REASONING_SYSTEM,
     build_chat_prompt,
 )
@@ -55,7 +57,7 @@ def _describe(label: str, counts: list[int]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", required=True, help="an in-process thinking model (e.g. Qwen3-8B)")
-    ap.add_argument("--dataset", default="wd_birthplace")
+    ap.add_argument("--dataset", default=DEFAULT_DATASET)
     ap.add_argument(
         "--budget", type=int, default=EFFORT_LEVELS["low"].thinking_token_budget,
         help="thinking budget to test (default: the 'low' rung — the tightest, so "
@@ -66,10 +68,10 @@ def main() -> None:
     ap.add_argument("--gpu-mem", type=float, default=0.90)
     args = ap.parse_args()
 
-    items = load_items(DATA_DIR / f"items_{args.dataset}.jsonl")[: args.n]
+    items = load_items(items_path(args.dataset))[: args.n]
     if not items:
         sys.exit(f"no items in {args.dataset}")
-    prompts = [build_chat_prompt(it, "2hop", _PROMPT_RUNG) for it in items]
+    prompts = [build_chat_prompt(it, FULL_HOP, _PROMPT_RUNG) for it in items]
 
     # One engine with the budget mutated between passes, so it is the only difference.
     cap = EFFORT_LEVELS["xhigh"].max_new_tokens

@@ -18,7 +18,7 @@
 #
 # The job array runs the 4 OpenAI budgets [minimal low medium high] in parallel, each
 # task calling the gateway with a single --reasoning-effort and freezing
-#   data/results/{model_tag}/{dataset}/{effort}/results_{dataset}.jsonl  (+ run_meta.json)
+#   data/results/{model_tag}/{n}-hop/{dataset}/{effort}/results_{dataset}.jsonl  (+ run_meta.json)
 # The array index selects the budget, so every level is isolated (a failure or gateway
 # hiccup on one does not touch the others).
 #
@@ -30,7 +30,7 @@
 # Queue (all four budgets):
 #   sbatch scripts/run_openai_sweep.slurm
 # One dataset / model (positional args):
-#   sbatch scripts/run_openai_sweep.slurm wd_birthplace openai/gpt-5-nano
+#   sbatch scripts/run_openai_sweep.slurm work_author_birthplace openai/gpt-5-nano
 # A subset of budgets (e.g. only medium + high):
 #   sbatch --array=2,3 scripts/run_openai_sweep.slurm
 
@@ -69,7 +69,7 @@ IDX="${SLURM_ARRAY_TASK_ID:-0}"
 EFFORT="${EFFORTS[$IDX]}"
 
 # Dataset + model are positional. Empty MODEL -> run_eval falls back to config.GATEWAY_MODEL.
-DATASET="${1:-wd_birthplace}"
+DATASET="${1:-work_author_birthplace}"
 MODEL="${2:-}"
 
 echo ">>> gateway eval  dataset=$DATASET  model=${MODEL:-<config.GATEWAY_MODEL>}  reasoning_effort=$EFFORT"
@@ -79,10 +79,10 @@ python -m comptail.eval.runner \
   --reasoning-effort "$EFFORT" \
   ${MODEL:+--model "$MODEL"}
 
-echo ">>> done (reasoning_effort=$EFFORT). result under data/results/*/${DATASET}/$EFFORT/results_${DATASET}.jsonl"
+echo ">>> done (reasoning_effort=$EFFORT). result under data/results/*/${DATASET}/closed-book/$EFFORT/results_${DATASET}.jsonl"
 
 # Auto-plot once the whole sweep has finished. The acc-vs-reasoning figure with
-# --backend openai reads the gateway tree (data/results/{model_tag}/{dataset}/{effort}/
+# --backend openai reads the gateway tree (data/results/{model_tag}/{n}-hop/{dataset}/{effort}/
 # results_{dataset}.jsonl) and renders the model-tagged figures. Plotting needs all four budgets, so
 # each array task, after writing its own, checks whether the full set now exists; the
 # last budget to finish sees all four and renders. The glob on */ spans the model_tag
@@ -93,15 +93,22 @@ echo ">>> done (reasoning_effort=$EFFORT). result under data/results/*/${DATASET
 # start now (incremental per-item writes for crash-safety), so its existence no
 # longer means "budget finished". run_meta.json is written only after run_eval
 # returns, so it is the reliable completion marker.
+#
+# The closed-book/ segment is REQUIRED: config.out_path_for inserts the condition
+# for backend == "openai" too, so a glob without it can never match and this
+# figure would silently never render (which is what it did until 2026-08-09).
 all_done=1
 for e in "${EFFORTS[@]}"; do
-  ls data/results/*/"$DATASET"/"$e"/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
+  ls $(python -m comptail.data.paths run-glob "$DATASET" --condition closed-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 \
+    || { all_done=0; break; }
 done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> all reasoning budgets present -> rendering figures"
   # No --model -> the plot resolves config.GATEWAY_MODEL, the same default run_eval
   # used to write the tree, so the model_tag subdir matches.
   python -m comptail.analysis.plots acc-vs-reasoning \
+    --dataset "$DATASET" --backend openai ${MODEL:+--model "$MODEL"}
+  python -m comptail.analysis.plots acc-vs-geomean \
     --dataset "$DATASET" --backend openai ${MODEL:+--model "$MODEL"}
 else
   echo ">>> other reasoning budgets still pending -> skipping plot (last task will render)"

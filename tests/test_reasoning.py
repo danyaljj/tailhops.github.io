@@ -17,7 +17,7 @@ from comptail.eval.scoring import extract_final_answer, has_closed_trace, is_cor
 
 ITEM = TwoHopItem(
     item_id="t-1",
-    dataset="wd_birthplace",
+    dataset="work_author_birthplace",
     question="Where was the author of Foo born?",
     head=Entity("Foo"),
     bridge=Entity("Jane Author"),
@@ -99,13 +99,13 @@ def test_effort_ladder_order_and_shape():
 
 
 def test_chat_prompt_none_is_terse():
-    p = build_chat_prompt(ITEM, "2hop", "none")
+    p = build_chat_prompt(ITEM, "full", "none")
     assert ITEM.question in p
     assert "step by step" not in p.lower()
 
 
 def test_chat_prompt_thinking_asks_to_think_and_for_answer_marker():
-    p = build_chat_prompt(ITEM, "2hop", "high")
+    p = build_chat_prompt(ITEM, "full", "high")
     assert ITEM.question in p
     assert "think" in p.lower()
     assert "Answer:" in p
@@ -120,12 +120,12 @@ def test_effort_instruction_is_held_constant_across_thinking_rungs():
     # The prompt must NOT vary across thinking rungs, or an accuracy move would confound
     # spend with a reworded prompt.
     thinking = ["low", "medium", "high", "xhigh"]
-    instrs = {build_chat_prompt(ITEM, "2hop", e) for e in thinking}
+    instrs = {build_chat_prompt(ITEM, "full", e) for e in thinking}
     assert len(instrs) == 1  # identical wording at every thinking rung
     # ...and it still requests the machine-readable answer marker.
     assert "Answer:" in instrs.pop()
     # `none` asks for no reasoning at all.
-    assert "think" not in build_chat_prompt(ITEM, "2hop", "none").lower()
+    assert "think" not in build_chat_prompt(ITEM, "full", "none").lower()
 
 
 # --- decoding config (thinking must not be greedy) -----------------------
@@ -192,14 +192,13 @@ def test_qwen35_uses_its_own_recommended_sampling():
 
 
 def test_effort_ladder_is_a_monotonic_enforced_gradient():
-    thinking = ["low", "medium", "high"]
+    thinking = ["low", "medium", "high", "xhigh"]
     budgets = [EFFORT_LEVELS[e].thinking_token_budget for e in thinking]
     assert budgets == sorted(budgets)  # strictly rising enforced spend
     assert all(b is not None and b > 0 for b in budgets)
-    # `none` thinks not at all; `xhigh` is unlimited (-1), bounded only by the cap.
+    # `none` thinks not at all; every thinking rung, `xhigh` included, is enforced with headroom.
     assert EFFORT_LEVELS["none"].enable_thinking is False
     assert EFFORT_LEVELS["none"].thinking_token_budget is None
-    assert EFFORT_LEVELS["xhigh"].thinking_token_budget == -1
     assert all(lvl.enable_thinking for lvl in list(EFFORT_LEVELS.values())[1:])
 
 
@@ -230,8 +229,8 @@ def test_run_eval_sizes_token_cap_off_the_effort_ladder(tmp_path):
 
 def test_result_provenance_roundtrips(tmp_path):
     r = ItemResult(
-        "t-1", "wd_birthplace", "cot", True, True, False,
-        conf_2hop=-0.4, model="Qwen/Qwen3-8B", effort="high",
+        "t-1", "work_author_birthplace", "cot", True, (True, False),
+        conf_full=-0.4, model="Qwen/Qwen3-8B", effort="high",
     )
     path = dump_results([r], tmp_path / "r.jsonl")
     loaded = load_results(path)[0]
@@ -245,9 +244,9 @@ def test_legacy_result_without_provenance_loads(tmp_path):
     import json
     path = tmp_path / "legacy.jsonl"
     path.write_text(json.dumps({
-        "item_id": "x", "dataset": "wd_birthplace", "condition": "direct",
-        "correct_2hop": True, "correct_a": False, "correct_b": True,
-        "conf_2hop": None,
+        "item_id": "x", "dataset": "work_author_birthplace", "condition": "direct",
+        "correct_full": True, "correct_hops": [False, True],
+        "conf_full": None,
     }) + "\n")
     r = load_results(path)[0]
     assert r.model == "" and r.effort is None
@@ -257,10 +256,10 @@ def test_legacy_result_without_provenance_loads(tmp_path):
 
 def test_trace_roundtrips(tmp_path):
     t = ItemTrace(
-        item_id="t-1", dataset="wd_birthplace", model="Qwen/Qwen3-8B", effort="high",
+        item_id="t-1", dataset="work_author_birthplace", model="Qwen/Qwen3-8B", effort="high",
         hops=[
             HopTrace(
-                which="2hop", question="Q?", gold="Springfield",
+                which="full", question="Q?", gold="Springfield",
                 text="<think>...</think>\nAnswer: Springfield", extracted="Springfield",
                 correct=True, n_gen_tokens=42, n_thinking_tokens=30, trace_closed=True,
             ),
@@ -275,11 +274,11 @@ class _FakeBackend:
     """Returns a canned reasoning trace per hop so run_eval can be exercised offline."""
 
     def __init__(self):
-        self._answers = {"2hop": "Springfield", "a": "Jane Author", "b": "Springfield"}
+        self._answers = {"full": "Springfield", "a": "Jane Author", "b": "Springfield"}
         self._i = 0
 
     def generate_many(self, prompts, *, max_new_tokens=64):
-        order = ("2hop", "a", "b")
+        order = ("full", "a", "b")
         out = []
         for k, _ in enumerate(prompts):
             ans = self._answers[order[k % 3]]
@@ -299,7 +298,7 @@ def test_run_eval_caches_traces(tmp_path):
     )
     traces = load_traces(traces_path)
     assert len(traces) == 1
-    hop2 = next(h for h in traces[0].hops if h.which == "2hop")
+    hop2 = next(h for h in traces[0].hops if h.which == "full")
     # Full raw trace is kept, and the scored answer is extracted from it.
     assert "<think>" in hop2.text
     assert hop2.extracted == "Springfield" and hop2.correct

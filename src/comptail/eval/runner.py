@@ -1,5 +1,5 @@
-"""Run the 2-hop question and its two single-hop controls for each item, yielding `correct_2hop` /
-`correct_a` / `correct_b`.
+"""Run the composed question and every single-hop control for each item, yielding `correct_full` /
+`correct_hops` / `correct_prefixes` whatever the chain length.
 """
 
 from __future__ import annotations
@@ -16,10 +16,21 @@ from typing import NamedTuple
 from urllib.parse import urlparse
 
 from comptail import config
-from comptail.config import DATA_DIR, out_path_for
-from comptail.data import BASE_DATASETS, DATASETS
-from comptail.data.dataset import load_items
-from comptail.data.schema import TwoHopItem
+from comptail.data import (
+    BASE_DATASETS,
+    CHAIN_DATASETS,
+    DATASETS,
+    GRAPH_DATASETS,
+    load_pool_items,
+)
+from comptail.data.graphs import (
+    edge_labels,
+    graph_hop_specs,
+    graph_questions,
+    is_leg_label,
+)
+from comptail.data.paths import items_path, out_path_for
+from comptail.data.schema import Entity, GraphItem, MultiHopItem, TwoHopItem
 from comptail.eval.model import Generation, ModelBackend, load_backend
 from comptail.eval.scoring import extract_final_answer, has_closed_trace, is_correct
 
@@ -38,19 +49,31 @@ class EffortLevel(NamedTuple):
     enable_thinking: bool  # toggles the model's native thinking mode (Qwen <think>)
     max_new_tokens: int    # output cap = thinking budget + room for the visible answer
     instruction: str       # user-message suffix (held constant across thinking rungs)
-    # The enforced effort lever: vLLM forces `</think>` at this many tokens
-    # (-1 = unlimited, None = the thinking-off `none` rung).
+    # The enforced effort lever: vLLM forces `</think>` at this many tokens (None = the
+    # thinking-off `none` rung, which has no forced cutoff because it never thinks at all).
     thinking_token_budget: int | None = None
 
 
 # The reasoning-effort ladder (low->high) for every in-process thinking model: effort is
-# a vLLM-ENFORCED thinking-token budget with the `instruction` held constant across rungs,
-# so an accuracy move is attributable to spend alone rather than to a reworded prompt.
+# a vLLM-ENFORCED thinking-token budget with the `instruction` held constant across the FOUR
+# thinking rungs whose budget is a real number, so an accuracy move among them is attributable to
+# spend alone rather than to a reworded prompt. `xhigh` is the one deliberate exception (below).
 _ANSWER_TAIL = (
     " then end your reply with the final answer on its own line in the form "
     "'Answer: <answer>'."
 )
 _INSTRUCTION = " Think about it," + _ANSWER_TAIL
+# `xhigh`'s cap tried genuinely unlimited (model's context window minus a prompt buffer) and it
+# crashed a multi-turn search episode: a 6-hop composed question gets `hop_depth + 1 = 7` turns,
+# and 7 turns each free to spend near the ceiling blew past the 32,768-token context well before
+# the episode finished, which vLLM raises as a hard `VLLMValidationError`, not a graceful
+# truncation (measured on `article_author_birth_capital_government_father_occupation`, 2026-08-21).
+# A follow-up disclosed the real cap to the model instead of forcing an early `</think>` (a `-1`
+# "unlimited" thinking budget), but `max_new_tokens` still hard-stops the raw token stream at the
+# same place regardless — so the cutoff was never actually unlimited, just relocated from the
+# reasoning parser to the length cap, with no headroom reserved for the answer once thinking ran
+# the cap out. `xhigh` is now an enforced rung like the other three, just the biggest one.
+_XHIGH_MAX_NEW_TOKENS = 8192
 EFFORT_LEVELS: dict[str, EffortLevel] = {
     "none": EffortLevel(
         False, 64, " Reply with only the short final answer, nothing else.", None
@@ -58,7 +81,7 @@ EFFORT_LEVELS: dict[str, EffortLevel] = {
     "low": EffortLevel(True, 512, _INSTRUCTION, 256),
     "medium": EffortLevel(True, 1280, _INSTRUCTION, 1024),
     "high": EffortLevel(True, 4352, _INSTRUCTION, 4096),
-    "xhigh": EffortLevel(True, 8256, _INSTRUCTION, -1),
+    "xhigh": EffortLevel(True, _XHIGH_MAX_NEW_TOKENS, _INSTRUCTION, _XHIGH_MAX_NEW_TOKENS - 256),
 }
 
 
@@ -73,14 +96,27 @@ class ItemResult:
     item_id: str
     dataset: str
     condition: str
-    correct_2hop: bool
-    correct_a: bool
-    correct_b: bool
+    # The whole composed chain, whatever its length.
+    correct_full: bool
+    # Every single-hop control in chain order, one per hop.
+    correct_hops: tuple[bool, ...]
+    # Intermediate prefixes, empty for a 2-hop item, which has no composition step to isolate.
+    correct_prefixes: tuple[bool, ...] = ()
     # optional confidence signals from token logprobs for the calibration diagnostic
-    conf_2hop: float | None = None
+    conf_full: float | None = None
     # provenance for multi-model / multi-effort sweeps
     model: str = ""
     effort: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.correct_hops:
+            raise ValueError(f"{self.item_id}: correct_hops must hold one entry per hop")
+        self.correct_hops = tuple(self.correct_hops)
+        self.correct_prefixes = tuple(self.correct_prefixes)
+
+    @property
+    def n_hops(self) -> int:
+        return len(self.correct_hops)
 
 
 @dataclass
@@ -99,7 +135,7 @@ class SearchCall:
 class HopTrace:
     """The full model output for one hop, kept for inspection (not scoring)."""
 
-    which: str            # "2hop" | "a" | "b"
+    which: str            # FULL_HOP | a hop letter ("a", "b", ...) | a prefix ("p2", ...)
     question: str
     gold: str             # primary gold surface form (bridge for hop A, else answer)
     text: str             # raw generation, incl. the <think> trace
@@ -127,7 +163,7 @@ class ItemTrace:
 
 # Few-shot exemplars for the DIRECT condition, kept entity-disjoint from the eval sets
 # so a base (non-instruction-tuned) model is framed by the Q/A pattern without answer leakage.
-_SHOTS_2HOP: tuple[tuple[str, str], ...] = (
+_SHOTS_FULL: tuple[tuple[str, str], ...] = (
     ("Who directed the film in which Leonardo DiCaprio played Jack Dawson?", "James Cameron"),
     ("What is the capital of the country where the Eiffel Tower is located?", "Paris"),
     ("Who wrote the novel that the film Blade Runner is based on?", "Philip K. Dick"),
@@ -143,25 +179,116 @@ _SHOTS_SINGLE: tuple[tuple[str, str], ...] = (
 _HEADER = "Answer each question with a short, factual answer.\n\n"
 
 
-def question_for(item: TwoHopItem, which: str) -> str:
-    if which == "2hop":
+# The composed question's label, one name for the whole chain whatever its length.
+FULL_HOP = "full"
+
+AnyItem = TwoHopItem | MultiHopItem | GraphItem
+
+
+def n_hops_of(item: AnyItem) -> int:
+    return item.n_hops if isinstance(item, MultiHopItem | GraphItem) else 2
+
+
+def _nodes(item: AnyItem) -> tuple[Entity, ...]:
+    """Head, bridge(s) and answer in chain order, for any item type."""
+    return item.nodes if isinstance(item, MultiHopItem | GraphItem) else item.entities()
+
+
+def _sub_questions(item: AnyItem) -> tuple[str | None, ...]:
+    if isinstance(item, MultiHopItem | GraphItem):
+        return item.sub_questions
+    return (item.sub_q_a, item.sub_q_b)
+
+
+def _prefix_questions(item: AnyItem) -> tuple[str, ...]:
+    """A chain's intermediate prefixes, or a parallel item's legs, both held as one fact each."""
+    if isinstance(item, GraphItem):
+        return item.leg_questions
+    return item.prefix_questions if isinstance(item, MultiHopItem) else ()
+
+
+def hop_specs(item: AnyItem) -> tuple[tuple[str, int], ...]:
+    """Every question asked of one item as (label, index of the node it is scored against)."""
+    # A parallel item's edges are a DAG, so it carries its own table rather than a positional one.
+    if isinstance(item, GraphItem):
+        return graph_hop_specs(item)
+    nodes = _nodes(item)
+    specs = [(FULL_HOP, len(nodes) - 1)]
+    specs += [(chr(ord("a") + i), i + 1) for i in range(n_hops_of(item))]
+    # A prefix of length k stops at node k, so hop k+1 is the step it leaves out.
+    specs += [(f"p{k}", k) for k in range(2, 2 + len(_prefix_questions(item)))]
+    return tuple(specs)
+
+
+def hops_for(item: AnyItem) -> tuple[str, ...]:
+    """Every label asked of one item: the composed question, each hop, then each prefix."""
+    return tuple(label for label, _ in hop_specs(item))
+
+
+def hop_depth(item: AnyItem, which: str) -> int:
+    """How many relations `which`'s own question composes, i.e. how many search turns it needs."""
+    if which == FULL_HOP:
+        return n_hops_of(item)
+    if isinstance(item, GraphItem) and is_leg_label(which):
+        start, stop = item.leg_spans[int(which[1:]) - 1]
+        return stop - start
+    if not isinstance(item, GraphItem) and is_leg_label(which):
+        return int(which[1:])
+    return 1
+
+
+def golds_for(item: AnyItem, which: str) -> tuple[str, ...]:
+    """Hop `i` is scored against node `i+1`; the composed question and prefix `pk` against their
+    own terminal node.
+    """
+    nodes = _nodes(item)
+    for label, idx in hop_specs(item):
+        if label == which:
+            return nodes[idx].surface_forms()
+    raise ValueError(f"which must be one of {hops_for(item)}, got {which!r}")
+
+
+def question_for(item: AnyItem, which: str) -> str:
+    # A parallel item's labels index a DAG, so they are looked up rather than parsed positionally.
+    if isinstance(item, GraphItem):
+        questions = graph_questions(item)
+        if which not in questions:
+            raise ValueError(f"which must be one of {hops_for(item)}, got {which!r}")
+        return questions[which]
+    if which == FULL_HOP:
         return item.question
-    if which == "a":
-        if item.sub_q_a is None:
-            raise ValueError(f"item {item.item_id} has no sub_q_a")
-        return item.sub_q_a
-    if which == "b":
-        if item.sub_q_b is None:
-            raise ValueError(f"item {item.item_id} has no sub_q_b")
-        return item.sub_q_b
-    raise ValueError(f"which must be one of '2hop'/'a'/'b', got {which!r}")
+    if is_leg_label(which):
+        prefixes = _prefix_questions(item)
+        k = int(which[1:])
+        if not 0 <= k - 2 < len(prefixes):
+            raise ValueError(f"which must be one of {hops_for(item)}, got {which!r}")
+        return prefixes[k - 2]
+    subs = _sub_questions(item)
+    i = ord(which) - ord("a") if len(which) == 1 and which.isalpha() else -1
+    if not 0 <= i < len(subs):
+        labels = "/".join(repr(w) for w in hops_for(item))
+        raise ValueError(f"which must be one of {labels}, got {which!r}")
+    if subs[i] is None:
+        raise ValueError(f"item {item.item_id} has no sub-question {which!r}")
+    return subs[i]  # type: ignore[return-value]
 
 
-def build_prompt(item: TwoHopItem, which: str, condition: Condition) -> str:
-    """Construct the DIRECT few-shot prompt for hop `which` in ("2hop", "a", "b")."""
+def asks_composed(item: AnyItem, which: str) -> bool:
+    """Whether a label asks a composed question, so it takes the multi-fact exemplars."""
+    if which == FULL_HOP:
+        return True
+    # A parallel item's leg controls and combination are composed too; a chain's prefixes stay on
+    # the single-fact shots so every prompt already on disk is byte-unchanged.
+    if isinstance(item, GraphItem):
+        return is_leg_label(which) or which == edge_labels(item)[-1]
+    return False
+
+
+def build_prompt(item: AnyItem, which: str, condition: Condition) -> str:
+    """Construct the DIRECT few-shot prompt for the composed question or one single-hop control."""
     if condition is not Condition.DIRECT:
         raise NotImplementedError(f"{condition.value} prompts not yet implemented (H3)")
-    shots = _SHOTS_2HOP if which == "2hop" else _SHOTS_SINGLE
+    shots = _SHOTS_FULL if asks_composed(item, which) else _SHOTS_SINGLE
     question = question_for(item, which)
     lines = [_HEADER]
     for q, a in shots:
@@ -170,7 +297,7 @@ def build_prompt(item: TwoHopItem, which: str, condition: Condition) -> str:
     return "".join(lines)
 
 
-def build_chat_prompt(item: TwoHopItem, which: str, effort: str) -> str:
+def build_chat_prompt(item: AnyItem, which: str, effort: str) -> str:
     """User-message text for the chat/reasoning path; the backend supplies the system prompt and
     chat
     template.
@@ -185,64 +312,64 @@ def _mean_logprob(gen: Generation) -> float | None:
 
 
 def evaluate_item(
-    item: TwoHopItem,
+    item: AnyItem,
     backend: ModelBackend,
     condition: Condition = Condition.DIRECT,
 ) -> ItemResult:
-    """Evaluate one item across the 2-hop question and both single-hop controls."""
-    gen_2hop = backend.generate(build_prompt(item, "2hop", condition))
-    gen_a = backend.generate(build_prompt(item, "a", condition))
-    gen_b = backend.generate(build_prompt(item, "b", condition))
-    return score_item(item, condition, gen_2hop, gen_a, gen_b)
+    """Evaluate one item across the composed question and every single-hop control."""
+    gens = [backend.generate(build_prompt(item, w, condition)) for w in hops_for(item)]
+    return score_item(item, condition, *gens)
 
 
 def score_item(
-    item: TwoHopItem,
+    item: AnyItem,
     condition: Condition,
-    gen_2hop: Generation,
-    gen_a: Generation,
-    gen_b: Generation,
-    *,
+    gen_full: Generation,
+    *hop_gens: Generation,
     reasoning: bool = False,
     model: str = "",
     effort: str | None = None,
 ) -> ItemResult:
-    """Assemble one `ItemResult` from the three generations, extracting the final answer in
-    `reasoning`
-    mode.
+    """Assemble one `ItemResult` from the composed generation plus one per hop, extracting the final
+    answer in `reasoning` mode.
     """
     pick = extract_final_answer if reasoning else (lambda t: t)
+    nodes = _nodes(item)
+    scored = {
+        label: is_correct(pick(gen.text), nodes[idx].surface_forms())
+        for (label, idx), gen in zip(hop_specs(item), (gen_full, *hop_gens), strict=True)
+    }
+    correct_hops = tuple(
+        v for k, v in scored.items() if k != FULL_HOP and not is_leg_label(k)
+    )
+    correct_prefixes = tuple(v for k, v in scored.items() if is_leg_label(k))
     return ItemResult(
         item_id=item.item_id,
         dataset=item.dataset,
         condition=condition.value,
-        # 2-hop and hop B are scored against the answer; hop A against the bridge.
-        correct_2hop=is_correct(pick(gen_2hop.text), item.answer.surface_forms()),
-        correct_a=is_correct(pick(gen_a.text), item.bridge.surface_forms()),
-        correct_b=is_correct(pick(gen_b.text), item.answer.surface_forms()),
-        conf_2hop=_mean_logprob(gen_2hop),
+        correct_full=scored[FULL_HOP],
+        correct_hops=correct_hops,
+        correct_prefixes=correct_prefixes,
+        conf_full=_mean_logprob(gen_full),
         model=model,
         effort=effort,
     )
 
 
 def item_trace(
-    item: TwoHopItem,
-    gen_2hop: Generation,
-    gen_a: Generation,
-    gen_b: Generation,
-    *,
+    item: AnyItem,
+    gen_full: Generation,
+    *hop_gens: Generation,
     reasoning: bool,
     model: str,
     effort: str | None,
 ) -> ItemTrace:
-    """Bundle the three raw generations for one item into an `ItemTrace`."""
+    """Bundle one item's raw generations, one per hop label, into an `ItemTrace`."""
     pick = extract_final_answer if reasoning else (lambda t: t)
-    specs = (
-        ("2hop", gen_2hop, item.answer.surface_forms()),
-        ("a", gen_a, item.bridge.surface_forms()),
-        ("b", gen_b, item.answer.surface_forms()),
-    )
+    specs = [
+        (which, gen, golds_for(item, which))
+        for which, gen in zip(hops_for(item), (gen_full, *hop_gens), strict=True)
+    ]
     hops = [
         HopTrace(
             which=which,
@@ -270,7 +397,7 @@ def item_trace(
 
 
 def run_eval(
-    items: Sequence[TwoHopItem],
+    items: Sequence[AnyItem],
     backend: ModelBackend,
     condition: Condition = Condition.DIRECT,
     *,
@@ -295,9 +422,13 @@ def run_eval(
     if dropped:
         logger.warning("skipping %d/%d items lacking sub-questions", dropped, len(items))
 
+    # Generations per item: the composed question plus one control per hop, uniform across a
+    # dataset because every item shares its schema's hop count.
+    n_gen = len(hops_for(usable[0])) if usable else 3
+
     prompts: list[str] = []
     for it in usable:
-        for which in ("2hop", "a", "b"):
+        for which in hops_for(it):
             prompts.append(
                 build_chat_prompt(it, which, effort)  # type: ignore[arg-type]
                 if reasoning
@@ -319,9 +450,7 @@ def run_eval(
         score_item(
             it,
             condition,
-            gens[3 * i],
-            gens[3 * i + 1],
-            gens[3 * i + 2],
+            *gens[n_gen * i : n_gen * (i + 1)],
             reasoning=reasoning,
             model=model,
             effort=effort,
@@ -339,7 +468,7 @@ def run_eval(
 
         traces = [
             item_trace(
-                it, gens[3 * i], gens[3 * i + 1], gens[3 * i + 2],
+                it, *gens[n_gen * i : n_gen * (i + 1)],
                 reasoning=reasoning, model=model, effort=effort,
             )
             for i, it in enumerate(usable)
@@ -371,8 +500,9 @@ def _run_streaming(
     from comptail.eval.io import result_to_dict, trace_to_dict
 
     n_items = len(usable)
-    gens: list = [None] * (3 * n_items)
-    remaining = [3] * n_items                      # generations still pending per item
+    n_gen = len(hops_for(usable[0])) if usable else 3
+    gens: list = [None] * (n_gen * n_items)
+    remaining = [n_gen] * n_items                  # generations still pending per item
     results: list[ItemResult | None] = [None] * n_items
 
     def _open(p):
@@ -388,15 +518,15 @@ def _run_streaming(
             total=len(prompts), desc="gateway", unit="req",
         ):
             gens[idx] = gen
-            i = idx // 3
+            i = idx // n_gen
             remaining[i] -= 1
             if remaining[i]:
                 continue
-            # All three hops for item i are in — score and flush it now.
+            # Every hop for item i is in — score and flush it now.
             it = usable[i]
-            g2, ga, gb = gens[3 * i], gens[3 * i + 1], gens[3 * i + 2]
+            item_gens = gens[n_gen * i : n_gen * (i + 1)]
             results[i] = score_item(
-                it, condition, g2, ga, gb,
+                it, condition, *item_gens,
                 reasoning=reasoning, model=model, effort=effort,
             )
             if out_fh is not None:
@@ -404,7 +534,7 @@ def _run_streaming(
                 out_fh.flush()
             if traces_fh is not None:
                 trace = item_trace(
-                    it, g2, ga, gb, reasoning=reasoning, model=model, effort=effort,
+                    it, *item_gens, reasoning=reasoning, model=model, effort=effort,
                 )
                 traces_fh.write(json.dumps(trace_to_dict(trace), ensure_ascii=False) + "\n")
                 traces_fh.flush()
@@ -417,13 +547,18 @@ def _run_streaming(
 
 
 # --- CLI -----------------------------------------------------------------------
-REASONING_MODEL_DEFAULT = "Qwen/Qwen3-8B"
+REASONING_MODEL_DEFAULT = "Qwen/Qwen3.5-9B"
 # Every in-process thinking model reaches the rungs through the same `EFFORT_LEVELS` budget.
-REASONING_MODEL_QWEN35 = "Qwen/Qwen3.5-9B"
+REASONING_MODEL_QWEN3 = "Qwen/Qwen3-8B"
 
 
 # Server-side OpenAI `reasoning_effort` values, distinct from the in-process `EFFORT_LEVELS` ladder.
 OPENAI_REASONING_EFFORTS = ["minimal", "low", "medium", "high"]
+
+
+def load_dataset_items(dataset: str) -> list[AnyItem]:
+    """Load a dataset's frozen items as whichever type its slug declares."""
+    return load_pool_items(dataset, items_path(dataset))
 
 
 def _summary(results) -> str:
@@ -431,10 +566,12 @@ def _summary(results) -> str:
     if not n:
         return "no items"
     acc = lambda f: sum(f(r) for r in results) / n  # noqa: E731
-    return (
-        f"n={n}  acc_2hop={acc(lambda r: r.correct_2hop):.3f}  "
-        f"acc_A={acc(lambda r: r.correct_a):.3f}  acc_B={acc(lambda r: r.correct_b):.3f}"
+    n_hops = max(r.n_hops for r in results)
+    per_hop = "  ".join(
+        f"acc_{chr(ord('A') + h)}={acc(lambda r, h=h: r.correct_hops[h]):.3f}"
+        for h in range(n_hops)
     )
+    return f"n={n}  acc_{n_hops}hop={acc(lambda r: r.correct_full):.3f}  {per_hop}"
 
 
 
@@ -452,12 +589,12 @@ def run_one(
     traces_path: Path | None = None,
     meta: dict | None = None,
 ) -> None:
-    items = load_items(DATA_DIR / f"items_{dataset}.jsonl")
+    items = load_dataset_items(dataset)
     if limit is not None:
         items = items[:limit]
     # Callers pass the destination; fall back to the flat legacy path for the base greedy run.
     if out_path is None:
-        out_path = DATA_DIR / f"results_{dataset}.jsonl"
+        out_path = out_path_for(dataset, "vllm", model, None)
     print(f"[{dataset}] evaluating {len(items)} items -> {out_path}")
     if traces_path is not None:
         print(f"[{dataset}] caching reasoning traces -> {traces_path}")
@@ -482,14 +619,15 @@ def run_one(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", choices=[*DATASETS, "all"], default="all")
+    ap.add_argument("--dataset",
+                    choices=[*DATASETS, *CHAIN_DATASETS, *GRAPH_DATASETS, "all"], default="all")
     ap.add_argument("--backend", choices=["vllm", "transformers", "openai"], default="vllm")
     ap.add_argument(
         "--model",
         default=None,
         help="model id. in-process: HF id (defaults to base OLMo, or "
         f"{REASONING_MODEL_DEFAULT} with --effort; any thinking model, e.g. "
-        f"{REASONING_MODEL_QWEN35}, sweeps the same enforced thinking-token budgets). "
+        f"{REASONING_MODEL_QWEN3}, sweeps the same enforced thinking-token budgets). "
         "openai: gateway model id (defaults to config.GATEWAY_MODEL).",
     )
     ap.add_argument(
