@@ -116,11 +116,11 @@ PAGEVIEWS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGEN
 PAGEVIEWS_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_MIN_INTERVAL", "0.1"))
 
 # --- Wikidata Query Service (templated-dataset construction) -----------------
-WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "https://query.wikidata.org/sparql")
+WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "http://localhost:7001")
 WDQS_TIMEOUT_S = float(os.environ.get("COMPTAIL_WDQS_TIMEOUT", "120"))
 WDQS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)
 # Enumeration-only endpoint: WDQS silently cuts a scan this size at 48KB, QLever does not.
 WDQS_ENUM_URL = os.environ.get(
-    "COMPTAIL_WDQS_ENUM_URL", "https://qlever.cs.uni-freiburg.de/api/wikidata"
+    "COMPTAIL_WDQS_ENUM_URL", "http://localhost:7001"
 )
 WDQS_ENUM_TIMEOUT_S = float(os.environ.get("COMPTAIL_WDQS_ENUM_TIMEOUT", "300"))
