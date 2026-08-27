@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,23 @@ class CountCache:
             (key, json.dumps(value, ensure_ascii=False)),
         )
         self._conn.commit()
+
+    def put_many(self, items: Iterable[tuple[str, Any]]) -> int:
+        """Insert or replace a batch in one transaction, since a per-row commit does not scale."""
+        rows = [(k, json.dumps(v, ensure_ascii=False)) for k, v in items]
+        self._conn.executemany(
+            "INSERT OR REPLACE INTO counts (key, value) VALUES (?, ?)", rows
+        )
+        self._conn.commit()
+        return len(rows)
+
+    def items_with_prefix(self, prefix: str) -> Iterator[tuple[str, Any]]:
+        """Every `(key, value)` under a key prefix, compared by substring so no LIKE escaping."""
+        cur = self._conn.execute(
+            "SELECT key, value FROM counts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)
+        )
+        for key, value in cur:
+            yield key, json.loads(value)
 
     def close(self) -> None:
         self._conn.close()

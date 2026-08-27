@@ -109,11 +109,16 @@ PAGEVIEWS_API_URL = os.environ.get(
 PAGEVIEWS_START = os.environ.get("COMPTAIL_PAGEVIEWS_START", "202201")
 PAGEVIEWS_END = os.environ.get("COMPTAIL_PAGEVIEWS_END", "202412")
 PAGEVIEWS_PROJECT = os.environ.get("COMPTAIL_PAGEVIEWS_PROJECT", "en.wikipedia")
+# Agent class summed into the axis; a `+`-joined set is a dump rebuild, since spider ended 2023-02.
+PAGEVIEWS_AGENT = os.environ.get("COMPTAIL_PAGEVIEWS_AGENT", "all-agents")
 PAGEVIEWS_TIMEOUT_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_TIMEOUT", "30"))
 # Wikimedia APIs 403 a generic UA; a descriptive contact string is required.
 PAGEVIEWS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)
 # Client-side pace between live calls (Wikimedia REST asks for courteous rates).
 PAGEVIEWS_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_MIN_INTERVAL", "0.1"))
+# No local server answers the REST pageviews API, so a title the pvdump-built cache has never seen
+# raises rather than silently reaching Wikimedia; set to "0" to allow the live fallback.
+PAGEVIEWS_OFFLINE = os.environ.get("COMPTAIL_PAGEVIEWS_OFFLINE", "1") != "0"
 
 # --- Wikidata Query Service (templated-dataset construction) -----------------
 WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "http://localhost:7001")

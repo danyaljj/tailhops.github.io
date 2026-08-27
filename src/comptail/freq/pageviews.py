@@ -12,9 +12,11 @@ import requests
 
 from comptail.config import (
     CACHE_DIR,
+    PAGEVIEWS_AGENT,
     PAGEVIEWS_API_URL,
     PAGEVIEWS_END,
     PAGEVIEWS_MIN_INTERVAL_S,
+    PAGEVIEWS_OFFLINE,
     PAGEVIEWS_PROJECT,
     PAGEVIEWS_START,
     PAGEVIEWS_TIMEOUT_S,
@@ -36,6 +38,12 @@ class PageviewsError(RuntimeError):
         self.status_code = status_code
 
 
+class PageviewsOfflineError(RuntimeError):
+    """A title missed the local pvdump cache and this client is offline, so it was not fetched
+    live.
+    """
+
+
 def pageview_title(entity: Entity) -> str:
     """The title to count for an entity: its wiki_title, else its bare name."""
     return entity.wiki_title or entity.name
@@ -53,7 +61,8 @@ class PageviewsClient:
         user_agent: str = PAGEVIEWS_USER_AGENT,
         min_interval_s: float = PAGEVIEWS_MIN_INTERVAL_S,
         access: str = "all-access",
-        agent: str = "all-agents",
+        agent: str = PAGEVIEWS_AGENT,
+        offline: bool = PAGEVIEWS_OFFLINE,
     ) -> None:
         self.start = start
         self.end = end
@@ -61,6 +70,7 @@ class PageviewsClient:
         self.api_url = api_url.rstrip("/")
         self.access = access
         self.agent = agent
+        self.offline = offline
         # The "index" slot records window+project so a re-parameterised window doesn't collide.
         self.cache = cache if cache is not None else CountCache(CACHE_DIR / "pageviews.sqlite")
         self.timeout_s = timeout_s
@@ -73,12 +83,17 @@ class PageviewsClient:
     def _index(self) -> str:
         return f"pageviews|{self.project}|{self.access}|{self.agent}|{self.start}-{self.end}"
 
-    def _build_url(self, title: str) -> str:
+    @property
+    def _agents(self) -> tuple[str, ...]:
+        """A `+`-joined set is summed component-wise, the API having no parameter for one."""
+        return tuple(self.agent.split("+"))
+
+    def _build_url(self, title: str, agent: str) -> str:
         # REST wants underscores for spaces and every reserved char percent-encoded.
         encoded = urllib.parse.quote(title.replace(" ", "_"), safe="")
         # Monthly datapoints are timestamped at the 1st, so [start-01, end-01] is inclusive.
         return (
-            f"{self.api_url}/{self.project}/{self.access}/{self.agent}/"
+            f"{self.api_url}/{self.project}/{self.access}/{agent}/"
             f"{encoded}/monthly/{self.start}01/{self.end}01"
         )
 
@@ -110,7 +125,18 @@ class PageviewsClient:
         return self.views(pageview_title(entity))
 
     def _fetch(self, title: str) -> int:
-        url = self._build_url(title)
+        """Sum the window over every component agent, which is one call for a plain agent name."""
+        if self.offline:
+            raise PageviewsOfflineError(
+                f"{title!r} is not in the local pvdump cache and this client is offline "
+                "(COMPTAIL_PAGEVIEWS_OFFLINE=1); build the cache with `python -m "
+                "comptail.freq.pvdump`, or set COMPTAIL_PAGEVIEWS_OFFLINE=0 to allow the live "
+                "Wikimedia fallback"
+            )
+        return sum(self._fetch_one(title, agent) for agent in self._agents)
+
+    def _fetch_one(self, title: str, agent: str) -> int:
+        url = self._build_url(title, agent)
         backoff = 1.0
         last_status = 0
         for attempt in range(_MAX_RETRIES + 1):

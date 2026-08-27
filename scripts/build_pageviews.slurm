@@ -17,7 +17,7 @@
 #
 # Queue:
 #   sbatch scripts/build_pageviews.slurm
-#   sbatch scripts/build_pageviews.slurm wd_birthplace     # explicit dataset
+#   sbatch scripts/build_pageviews.slurm work_author_birthplace     # explicit dataset
 #
 # RESUMABLE — this is the whole point. Rows stream to CSV as they complete and
 # every API response is cached in data/cache/pageviews.sqlite, so if the job dies
@@ -34,7 +34,7 @@
 # ride out a sustained cap, it only exhausts retries. Fanning this across array
 # tasks would just 429 every task (and hammer a public API). Leave it serial.
 #
-# Scale for wd_birthplace (all-works pool, 71,468 items):
+# Scale for work_author_birthplace (all-works pool, 71,468 items):
 #   104,601 distinct entities @ ~4 req/s ~= 7h. Hence --time=24:00:00.
 #   Already-cached entities are free, so a resumed job is much faster.
 
@@ -44,7 +44,7 @@ trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
 REPO_DIR=/home/mbrownr1/comptail
 cd "$REPO_DIR"
 
-DATASET="${1:-wd_birthplace}"
+DATASET="${1:-work_author_birthplace}"
 
 # Setup Environment
 echo "Loading environment..."
@@ -55,8 +55,8 @@ eval "$(conda shell.bash hook)"
 conda activate comptail
 set -u
 
-ITEMS="data/items_${DATASET}.jsonl"
-TABLE="data/freq_table_${DATASET}.csv"
+ITEMS="$(python -m comptail.data.paths items "$DATASET" --relative)"
+TABLE="$(python -m comptail.data.paths freq "$DATASET" --relative)"
 
 if [ ! -f "$ITEMS" ]; then
   echo "ERROR: $ITEMS not found — run python -m comptail.data.templated first." >&2
@@ -74,7 +74,7 @@ if [ -f "$TABLE" ] && [ "$ITEMS" -nt "$TABLE" ]; then
   echo ">>> $ITEMS is newer than $TABLE -> table is stale (pool was rebuilt)"
   echo ">>> archiving to ${TABLE}.stale-${STAMP} and rebuilding from scratch"
   mv "$TABLE" "${TABLE}.stale-${STAMP}"
-  rm -f "data/freq_table_${DATASET}.parquet"
+  rm -f "$(python -m comptail.data.paths freq-parquet "$DATASET" --relative)"
 fi
 
 N_ITEMS=$(wc -l < "$ITEMS")
@@ -97,4 +97,4 @@ fi
 
 echo ">>> complete -> rendering the popularity histogram"
 python -m comptail.analysis.plots freq-hist-compare --dataset "$DATASET"
-echo ">>> done. figures/freq_hist_compare_${DATASET}.png"
+echo ">>> done. the plot command above printed the path it wrote under figures/{n}-hop/{pool}/"
