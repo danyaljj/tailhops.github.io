@@ -17,19 +17,24 @@ from comptail.agent.budget import EpisodeBudget
 from comptail.agent.loop import Episode, new_episode, run_episodes
 from comptail.agent.protocol import SEARCH_SYSTEM
 from comptail.agent.provider import SearchProvider, load_provider
-from comptail.config import DATA_DIR, OPEN_BOOK, SEARCH_MAX_TURNS, SEARCH_TOP_K, out_path_for
-from comptail.data import DATASETS
-from comptail.data.dataset import load_items
-from comptail.data.schema import TwoHopItem
+from comptail.config import OPEN_BOOK, SEARCH_TOP_K
+from comptail.data import CHAIN_DATASETS, DATASETS
+from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.paths import out_path_for
 from comptail.eval.io import result_to_dict, trace_to_dict
 from comptail.eval.model import Generation, load_backend
 from comptail.eval.runner import (
     EFFORT_LEVELS,
+    AnyItem,
     Condition,
     HopTrace,
     ItemResult,
     ItemTrace,
     _summary,
+    golds_for,
+    hop_depth,
+    hops_for,
+    load_dataset_items,
     question_for,
     score_item,
 )
@@ -37,17 +42,10 @@ from comptail.eval.scoring import extract_final_answer, has_closed_trace, is_cor
 
 logger = logging.getLogger(__name__)
 
-_HOPS = ("2hop", "a", "b")
 
-
-def _golds(item: TwoHopItem, which: str) -> tuple[str, ...]:
-    """Hop A is scored against the bridge; the 2-hop question and hop B against the answer."""
-    return item.bridge.surface_forms() if which == "a" else item.answer.surface_forms()
-
-
-def _hop_trace(item: TwoHopItem, which: str, episode: Episode) -> HopTrace:
+def _hop_trace(item: AnyItem, which: str, episode: Episode) -> HopTrace:
     """Build the trace for one hop, keeping the whole transcript but scoring the last turn only."""
-    golds = _golds(item, which)
+    golds = golds_for(item, which)
     extracted = extract_final_answer(episode.answer_text)
     return HopTrace(
         which=which,
@@ -67,13 +65,14 @@ def _hop_trace(item: TwoHopItem, which: str, episode: Episode) -> HopTrace:
 
 
 def run_search_eval(
-    items: Sequence[TwoHopItem],
+    items: Sequence[AnyItem],
     backend,
     provider: SearchProvider,
     *,
     effort: str,
     model: str = "",
-    max_turns: int = SEARCH_MAX_TURNS,
+    # None scales each question's own turn budget to its hop depth; an int overrides uniformly.
+    max_turns: int | None = None,
     top_k: int = SEARCH_TOP_K,
     concurrency: int = 8,
     out_path: str | Path | None = None,
@@ -96,18 +95,22 @@ def run_search_eval(
     if dropped:
         logger.warning("skipping %d/%d items lacking sub-questions", dropped, len(items))
 
+    # Episodes per item: the composed question plus one control per hop, uniform across a dataset.
+    n_ep = len(hops_for(usable[0])) if usable else 3
+
     # One episode per (item, hop); they all advance together so each round is a single vLLM call.
     episodes = [
         new_episode(
             question_for(item, which),
-            _golds(item, which),
+            golds_for(item, which),
             system=SEARCH_SYSTEM,
             instruction=level.instruction,
             thinking_token_budget=level.thinking_token_budget,
-            max_new_tokens=level.max_new_tokens,
+            # One search turn per relation the question composes, plus a forced-answer round.
+            max_turns=hop_depth(item, which) + 1,
         )
         for item in usable
-        for which in _HOPS
+        for which in hops_for(item)
     ]
     results: list[ItemResult] = []
     written = [False] * len(usable)
@@ -115,11 +118,11 @@ def run_search_eval(
     traces_fh = _open(traces_path) if traces_path is not None else None
 
     def flush_finished(_turn: int, _episodes: list[Episode]) -> None:
-        """Score and persist every item whose three hops are done, so a run killed at the walltime
+        """Score and persist every item whose hops are all done, so a run killed at the walltime
         keeps everything it already paid for.
         """
         for i, item in enumerate(usable):
-            hops = episodes[3 * i : 3 * i + 3]
+            hops = episodes[n_ep * i : n_ep * (i + 1)]
             if written[i] or not all(e.finished for e in hops):
                 continue
             written[i] = True
@@ -139,7 +142,7 @@ def run_search_eval(
                     effort=effort,
                     hops=[
                         _hop_trace(item, which, e)
-                        for which, e in zip(_HOPS, hops, strict=True)
+                        for which, e in zip(hops_for(item), hops, strict=True)
                     ],
                 )
                 traces_fh.write(json.dumps(trace_to_dict(trace), ensure_ascii=False) + "\n")
@@ -204,13 +207,17 @@ def preflight(provider) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", choices=DATASETS, default="wd_birthplace")
+    ap.add_argument("--dataset", choices=[*DATASETS, *CHAIN_DATASETS], default=DEFAULT_DATASET)
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     # Not required, so `--preflight-only` needs no unrelated arguments.
     ap.add_argument("--effort", choices=list(EFFORT_LEVELS), default="low")
     ap.add_argument("--limit", type=int, default=None, help="cap items (smoke test)")
     ap.add_argument("--top-k", type=int, default=config.SEARCH_TOP_K)
-    ap.add_argument("--max-turns", type=int, default=config.SEARCH_MAX_TURNS)
+    ap.add_argument(
+        "--max-turns", type=int, default=None,
+        help="override every question's search-turn budget uniformly "
+        "(default: scaled to each question's own hop depth, plus one forced-answer round)",
+    )
     ap.add_argument(
         "--search-concurrency", type=int, default=8, help="parallel searches per round"
     )
@@ -247,7 +254,7 @@ def main() -> None:
     if args.preflight_only:
         return
 
-    items = load_items(DATA_DIR / f"items_{args.dataset}.jsonl")
+    items = load_dataset_items(args.dataset)
     if args.limit is not None:
         items = items[: args.limit]
 
@@ -291,10 +298,8 @@ def main() -> None:
         # The budget is a per-item total here, not a per-turn allowance (see CLAUDE.md).
         "effort_lever": "episode_thinking_token_budget",
         "thinking_token_budget": level.thinking_token_budget,
-        # What `-1` resolves to for the episode account, since the rung's raw value does not say.
-        "episode_thinking_cap": EpisodeBudget.for_level(
-            level.thinking_token_budget, level.max_new_tokens
-        ).total,
+        # The episode account's total; kept as its own key for continuity with older run_meta files.
+        "episode_thinking_cap": EpisodeBudget.for_level(level.thinking_token_budget).total,
         "max_new_tokens": level.max_new_tokens,
         "max_turns": args.max_turns,
         "top_k": args.top_k,

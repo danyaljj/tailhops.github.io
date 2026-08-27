@@ -16,7 +16,7 @@ _HIT = [SearchResult(title="Ada", snippet="born in London", link="http://x")]
 def _item(i: int) -> TwoHopItem:
     return TwoHopItem(
         item_id=f"i{i}",
-        dataset="wd_birthplace",
+        dataset="work_author_birthplace",
         question=f"Where was the author of Book{i} born?",
         head=Entity(name=f"Book{i}"),
         bridge=Entity(name=f"Author{i}"),

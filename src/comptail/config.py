@@ -75,13 +75,15 @@ SEARCH_TIMEOUT_S = float(os.environ.get("COMPTAIL_SEARCH_TIMEOUT", "30"))
 # Held under a shared lock, so this is the aggregate pace across the loop's threads.
 SEARCH_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_SEARCH_MIN_INTERVAL", "0.2"))
 # Hard turn cap per episode, bounding the loop independently of the thinking budget.
-SEARCH_MAX_TURNS = int(os.environ.get("COMPTAIL_SEARCH_MAX_TURNS", "32"))
+SEARCH_MAX_TURNS = int(os.environ.get("COMPTAIL_SEARCH_MAX_TURNS", "4"))
 # Live-call ceiling per process, a runaway-loop backstop rather than a paid quota.
 SEARCH_DAILY_CAP = int(os.environ.get("COMPTAIL_SEARCH_DAILY_CAP", "2000000"))
 DDGS_REGION = os.environ.get("COMPTAIL_DDGS_REGION", "wt-wt")
-# An explicit pool, never "auto", which front-loads wikipedia and grokipedia (see CLAUDE.md).
+# An explicit pool, still never "auto": an explicit list is tried IN ORDER, where "auto" would put
+# wikipedia and grokipedia ahead of every general engine on every query (see CLAUDE.md).
 DDGS_BACKEND = os.environ.get(
-    "COMPTAIL_DDGS_BACKEND", "yandex,yahoo,startpage,mojeek,duckduckgo,brave,google"
+    "COMPTAIL_DDGS_BACKEND",
+    "yandex,yahoo,startpage,mojeek,duckduckgo,brave,google,wikipedia,grokipedia",
 )
 
 # --- alias expansion (English Wikipedia) -------------------------------------

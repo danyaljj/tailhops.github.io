@@ -33,7 +33,6 @@ def _run_with(results):
         system="sys",
         instruction=" Think about it.",
         thinking_token_budget=256,
-        max_new_tokens=512,
     )
     provider = FakeSearchProvider({"q": results})
     run_episodes([episode], _TwoTurn(), provider, max_new_tokens=512, max_turns=4)
@@ -65,12 +64,12 @@ def test_a_link_alone_does_not_count_as_leakage():
 def test_searches_survive_a_trace_round_trip():
     trace = ItemTrace(
         item_id="i1",
-        dataset="wd_birthplace",
+        dataset="work_author_birthplace",
         model="m",
         effort="low",
         hops=[
             HopTrace(
-                which="2hop", question="q", gold="London", text="t", extracted="London",
+                which="full", question="q", gold="London", text="t", extracted="London",
                 correct=True, n_gen_tokens=50, n_thinking_tokens=30, trace_closed=True, n_turns=2,
                 searches=[
                     SearchCall(

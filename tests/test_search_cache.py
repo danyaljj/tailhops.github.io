@@ -176,12 +176,16 @@ def test_the_throttle_spaces_calls_without_serializing_the_pool(cache, monkeypat
     assert len(slots) == 8
 
 
-def test_the_default_backend_pool_excludes_wikipedia_and_grokipedia():
-    # "auto" hoists both to the front of every text query (ddgs `_get_engines`), and Wikipedia
-    # search would couple retrieval quality to the pageview rareness axis — see CLAUDE.md.
-    backends = {b.strip() for b in DDGSProvider().backend.split(",")}
-    assert "auto" not in backends and "all" not in backends
-    assert not backends & {"wikipedia", "grokipedia"}
+def test_the_default_backend_pool_is_explicit_and_general_engines_come_first():
+    # wikipedia and grokipedia are allowed in the pool, but an explicit list is tried IN ORDER
+    # (ddgs `_get_engines` shuffles only the "auto" branch), so keeping them last is what makes
+    # them a fallthrough rather than the front-loading "auto" would impose — see CLAUDE.md.
+    pool = [b.strip() for b in DDGSProvider().backend.split(",")]
+    assert "auto" not in pool and "all" not in pool
+    coupled = {"wikipedia", "grokipedia"}
+    assert coupled <= set(pool)
+    assert min(pool.index(b) for b in coupled) > max(
+        i for i, b in enumerate(pool) if b not in coupled)
 
 
 def test_provider_factory_selects_by_name():

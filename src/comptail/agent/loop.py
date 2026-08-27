@@ -35,6 +35,8 @@ class Episode:
     golds: tuple[str, ...]
     budget: EpisodeBudget
     messages: list[dict[str, str]]
+    # Own turn cap so a 7-hop question gets more search rounds than a 1-hop control in the same run.
+    max_turns: int = SEARCH_MAX_TURNS
     searches: list[SearchCall] = field(default_factory=list)
     turns: int = 0                 # generation rounds consumed
     n_thinking_tokens: int = 0     # total trace spend, the effort actually used
@@ -56,17 +58,18 @@ def new_episode(
     system: str,
     instruction: str,
     thinking_token_budget: int | None,
-    max_new_tokens: int,
+    max_turns: int = SEARCH_MAX_TURNS,
 ) -> Episode:
     """Seed one episode with the same system/instruction the no-search ladder uses."""
     return Episode(
         question=question,
         golds=tuple(golds),
-        budget=EpisodeBudget.for_level(thinking_token_budget, max_new_tokens),
+        budget=EpisodeBudget.for_level(thinking_token_budget),
         messages=[
             {"role": "system", "content": system},
             {"role": "user", "content": f"{question}{instruction}"},
         ],
+        max_turns=max_turns,
     )
 
 
@@ -111,7 +114,7 @@ def run_episodes(
     provider: SearchProvider,
     *,
     max_new_tokens: int,
-    max_turns: int = SEARCH_MAX_TURNS,
+    max_turns: int | None = None,
     top_k: int = SEARCH_TOP_K,
     concurrency: int = 8,
     on_round: Callable[[int, list[Episode]], None] | None = None,
@@ -119,25 +122,32 @@ def run_episodes(
     forced_answer_note: str = FORCED_ANSWER_NOTE,
 ) -> list[Episode]:
     """Advance every episode to a final answer, one batched generation call per round, calling
-    `on_round` after each so a caller can persist whatever finished.
+    `on_round` after each so a caller can persist whatever finished. Each episode's own
+    `max_turns` bounds its last (forced-answer) round unless `max_turns` overrides every episode
+    uniformly.
     """
-    # The last round is reserved for a forced answer, so a search always has a turn to be read in.
-    for turn in range(max_turns):
+    if max_turns is not None:
+        for episode in episodes:
+            episode.max_turns = max_turns
+    total_rounds = max((e.max_turns for e in episodes), default=0)
+    # The last round of each episode is reserved for a forced answer, so a search always has a
+    # turn to be read in.
+    for turn in range(total_rounds):
         active = [e for e in episodes if not e.finished]
         if not active:
             break
         t0 = time.monotonic()
-        forced = turn == max_turns - 1
+        forced_flags = [turn == e.max_turns - 1 for e in active]
         gens = backend.chat_many(
             [e.messages for e in active],
             max_new_tokens=max_new_tokens,
             thinking_budgets=[
                 (None if e.budget.thinking_off else 0) if forced else e.budget.issue()
-                for e in active
+                for e, forced in zip(active, forced_flags, strict=True)
             ],
         )
         pending: list[tuple[Episode, str]] = []
-        for episode, gen in zip(active, gens, strict=True):
+        for episode, gen, forced in zip(active, gens, forced_flags, strict=True):
             n_thinking = gen.n_thinking
             episode.budget.spend(n_thinking)
             episode.n_thinking_tokens += n_thinking
@@ -190,5 +200,5 @@ def run_episodes(
         episode.finished = True
     if on_round is not None:
         # Final call so the caller can persist episodes the turn cap just closed out.
-        on_round(max_turns, episodes)
+        on_round(total_rounds, episodes)
     return episodes

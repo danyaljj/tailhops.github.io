@@ -35,14 +35,13 @@ class ScriptedBackend:
         return [gen for _ in conversations]
 
 
-def _episode(budget: int | None = 256, max_new_tokens: int = 512):
+def _episode(budget: int | None = 256):
     return new_episode(
         "Where was the advisor of X born?",
         ("London",),
         system="sys",
         instruction=" Think about it.",
         thinking_token_budget=budget,
-        max_new_tokens=max_new_tokens,
     )
 
 
@@ -89,7 +88,7 @@ def test_exhausting_the_budget_forces_an_answer_turn():
 
 
 def test_the_forced_answer_note_defaults_to_the_shared_constant_but_is_overridable():
-    # BrowseComp swaps it, so the default has to stay exactly what the wd_birthplace sweeps saw.
+    # The default has to stay exactly what the work_author_birthplace sweeps saw.
     episode = _episode(100)
     run_episodes(
         [episode],
@@ -140,20 +139,6 @@ def test_the_thinking_off_rung_issues_no_budget_and_is_bounded_by_the_turn_cap()
     assert backend.budgets_seen[0] == [None]
     assert episode.budget.thinking_off
     assert not episode.budget.exhausted
-
-
-def test_the_unlimited_rung_is_capped_per_episode_not_per_turn():
-    # `-1` would otherwise hand every turn an unlimited trace, so an episode that searched four
-    # times would outspend the single-pass run wearing the same rung label.
-    episode, backend, _ = _run(
-        [_gen(_call("ada lovelace"), 5000), _gen("Answer: London", 5000)], budget=-1
-    )
-    assert episode.budget.total == 512      # the rung's max_new_tokens, as in the single-pass run
-    assert backend.budgets_seen[0] == [512]
-    # The first turn overspent the whole account, so the second is issued nothing.
-    assert backend.budgets_seen[1] == [0]
-    assert episode.budget.exhausted
-    assert episode.n_thinking_tokens == 10_000
 
 
 def test_spend_is_recorded_even_on_the_inert_thinking_off_account():

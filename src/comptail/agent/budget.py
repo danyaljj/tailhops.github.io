@@ -6,9 +6,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# vLLM's "unlimited" sentinel, used by the `xhigh` rung.
-UNLIMITED = -1
-
 
 @dataclass
 class EpisodeBudget:
@@ -18,17 +15,9 @@ class EpisodeBudget:
     spent: int = 0
 
     @classmethod
-    def for_level(cls, thinking_token_budget: int | None, max_new_tokens: int) -> EpisodeBudget:
-        """The account for one episode, resolving `xhigh`'s `-1` to the `max_new_tokens` ceiling
-        that bounds a single-pass run at the same rung (see CLAUDE.md).
-        """
-        if thinking_token_budget == UNLIMITED:
-            return cls(total=max_new_tokens)
+    def for_level(cls, thinking_token_budget: int | None) -> EpisodeBudget:
+        """The sanctioned way to build an episode's account from its rung's budget."""
         return cls(total=thinking_token_budget)
-
-    @property
-    def unlimited(self) -> bool:
-        return self.total == UNLIMITED
 
     @property
     def thinking_off(self) -> bool:
@@ -45,14 +34,12 @@ class EpisodeBudget:
 
     @property
     def exhausted(self) -> bool:
-        return not self.thinking_off and not self.unlimited and self.remaining <= 0
+        return not self.thinking_off and self.remaining <= 0
 
     def issue(self) -> int | None:
         """The `thinking_token_budget` for the next turn, given what has been spent already."""
         if self.thinking_off:
             return None
-        if self.unlimited:
-            return UNLIMITED
         return self.remaining
 
     def spend(self, n_tokens: int) -> None:

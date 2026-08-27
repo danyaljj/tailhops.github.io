@@ -18,7 +18,7 @@ _RUN_SEARCH_EVAL = "comptail.agent.runner"
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", required=True, help="dataset name (e.g. wd_birthplace)")
+    ap.add_argument("--dataset", required=True, help="dataset name (e.g. work_author_birthplace)")
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     ap.add_argument(
         "--efforts",
@@ -29,7 +29,11 @@ def main() -> None:
     )
     ap.add_argument("--limit", type=int, default=None, help="cap items (smoke test)")
     ap.add_argument("--top-k", type=int, default=config.SEARCH_TOP_K)
-    ap.add_argument("--max-turns", type=int, default=config.SEARCH_MAX_TURNS)
+    ap.add_argument(
+        "--max-turns", type=int, default=None,
+        help="override every question's search-turn budget uniformly "
+        "(default: scaled to each question's own hop depth, plus one forced-answer round)",
+    )
     ap.add_argument(
         "--search-concurrency", type=int, default=16, help="parallel searches per round"
     )
@@ -46,10 +50,11 @@ def main() -> None:
             "--model", args.model,
             "--effort", effort,
             "--top-k", str(args.top_k),
-            "--max-turns", str(args.max_turns),
             "--search-concurrency", str(args.search_concurrency),
             "--gpu-mem", str(args.gpu_mem),
         ]
+        if args.max_turns is not None:
+            cmd += ["--max-turns", str(args.max_turns)]
         if args.limit is not None:
             cmd += ["--limit", str(args.limit)]
         if args.seed is not None:
