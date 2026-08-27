@@ -17,6 +17,43 @@ def _log10(x: np.ndarray) -> np.ndarray:
     return np.log10(np.maximum(np.asarray(x, dtype=float), 1.0))
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float, float]:
+    """Point estimate + Wilson 95% CI (lo, hi) for a binomial rate."""
+    if n == 0:
+        return np.nan, np.nan, np.nan
+    p = k / n
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return p, max(0.0, center - half), min(1.0, center + half)
+
+
+def chance_corrected(acc: float, floor: float) -> float:
+    """Accuracy rescaled so a pure guesser scores 0 and a perfect answerer still scores 1."""
+    if not 0.0 <= floor < 1.0:
+        raise ValueError(f"a guessing floor must be in [0, 1), got {floor}")
+    return (acc - floor) / (1.0 - floor)
+
+
+def mde_two_proportions(n: int, p: float = 0.3, power: float = 0.8, alpha: float = 0.05) -> float:
+    """The smallest accuracy gap two equal cells of `n` items can resolve, which is what a per-cell
+    count buys.
+    """
+    if n <= 0:
+        return float("nan")
+    # 1.959964 and 0.8416212 are the two-sided alpha=0.05 and one-sided power=0.8 normal quantiles.
+    z_a = 1.959964 if alpha == 0.05 else float(_norm_ppf(1 - alpha / 2))
+    z_b = 0.8416212 if power == 0.8 else float(_norm_ppf(power))
+    return float((z_a + z_b) * np.sqrt(2 * p * (1 - p) / n))
+
+
+def _norm_ppf(q: float) -> float:
+    """Standard-normal quantile, imported lazily so this module stays offline-importable."""
+    from scipy.stats import norm
+
+    return float(norm.ppf(q))
+
+
 @dataclass(frozen=True)
 class OLSResult:
     """Ordinary-least-squares fit with per-term standard errors and t-values."""
@@ -60,7 +97,7 @@ def ols(y: np.ndarray, X: np.ndarray, names: list[str]) -> OLSResult:
 
 
 def popularity_regression(
-    df: Any, outcome: str = "correct_2hop", axes: tuple[str, ...] = AXES
+    df: Any, outcome: str = "correct_full", axes: tuple[str, ...] = AXES
 ) -> OLSResult:
     """OLS of ``outcome ~ 1 + log pv_head + log pv_bridge + log pv_answer``, isolating each axis's
     effect.
@@ -73,7 +110,7 @@ def popularity_regression(
 
 
 def popularity_localization(
-    df: Any, outcome: str = "correct_2hop", axes: tuple[str, ...] = AXES
+    df: Any, outcome: str = "correct_full", axes: tuple[str, ...] = AXES
 ) -> dict[str, float]:
     """Spearman rho of ``outcome`` against each popularity axis *alone*, unadjusted — use the
     regression for attribution.

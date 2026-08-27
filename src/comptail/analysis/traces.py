@@ -9,9 +9,11 @@ import argparse
 import numpy as np
 
 from comptail.analysis.plots import REASONING_MODEL_DEFAULT, plot_token_hist
-from comptail.config import CLOSED_BOOK, OPEN_BOOK, out_path_for
+from comptail.config import CLOSED_BOOK, OPEN_BOOK
+from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.paths import out_path_for
 from comptail.eval.io import load_traces
-from comptail.eval.runner import EFFORT_LEVELS
+from comptail.eval.runner import EFFORT_LEVELS, FULL_HOP
 
 EFFORT_ORDER = list(EFFORT_LEVELS)
 
@@ -26,7 +28,9 @@ def _budget_for(effort: str) -> int:
 
 
 def _hop(trace, which: str):
-    """The HopTrace for `which` ('2hop'|'a'|'b') in an ItemTrace, or None."""
+    """The HopTrace for `which` (FULL_HOP, a hop letter, or a 'pk' prefix) in an ItemTrace, else
+    None.
+    """
     return next((h for h in trace.hops if h.which == which), None)
 
 
@@ -115,10 +119,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--dataset", default="wd_birthplace")
+    ap.add_argument("--dataset", default=DEFAULT_DATASET)
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
-    ap.add_argument("--which", choices=["2hop", "a", "b"], default="2hop",
-                    help="which hop's traces to inspect (default: the 2-hop question)")
+    # Not a fixed choice list: a 3-hop chain also carries hop 'c' and the 'p2' prefix.
+    ap.add_argument("--which", default=FULL_HOP,
+                    help=f"which hop's traces to inspect: {FULL_HOP} (the composed question), a "
+                         "hop letter a/b/c..., or a prefix pk")
     ap.add_argument("--examples", type=int, default=0,
                     help="print this many example traces per effort")
     ap.add_argument("--only", choices=["all", "wrong", "correct"], default="all",
@@ -133,6 +139,10 @@ def main() -> None:
             f"no trace files for {args.dataset} / {args.model} — re-run the sweep "
             "(traces are cached by default now: scripts/run_reasoning_sweep.slurm)"
         )
+
+    labels = {h.which for traces in traces_by_effort.values() for t in traces for h in t.hops}
+    if args.which not in labels:
+        raise SystemExit(f"--which must be one of {sorted(labels)}, got {args.which!r}")
 
     summarize(traces_by_effort, args.which, args.model)
     render_token_hist(traces_by_effort, args.which, args.dataset, args.model, args.condition)

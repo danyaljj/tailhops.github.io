@@ -32,9 +32,9 @@ def test_popularity_regression_isolates_answer_axis():
     })
     log_ans = np.log10(df.pv_answer.to_numpy())
     # accuracy rises with answer popularity (clip to a valid 0/1-ish rate)
-    df["correct_2hop"] = (0.1 * log_ans + rng.normal(scale=0.05, size=n)).clip(0, 1)
+    df["correct_full"] = (0.1 * log_ans + rng.normal(scale=0.05, size=n)).clip(0, 1)
 
-    res = popularity_regression(df, outcome="correct_2hop")
+    res = popularity_regression(df, outcome="correct_full")
     answer_t = res.term("log_pv_answer")["t"]
     head_t = res.term("log_pv_head")["t"]
     bridge_t = res.term("log_pv_bridge")["t"]

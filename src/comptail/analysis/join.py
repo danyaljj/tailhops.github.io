@@ -4,16 +4,30 @@ results on `item_id`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
 
-from comptail.analysis.penalty import item_penalty
+from comptail.analysis.penalty import (
+    item_penalty,
+    item_penalty_marginal,
+    item_penalty_over_legs,
+)
 from comptail.config import DATA_DIR
+from comptail.data import is_graph_dataset
+from comptail.data.paths import freq_table_path
+from comptail.data.paths import results_path as pool_results
+from comptail.freq.pvtable import add_canonical_axes, add_geomean_axis
 
 # Long-tail = rare answer at a common-enough head; dense is the common-answer mirror.
 _Q_LOW = 0.25
 _Q_HIGH = 0.75
+
+
+def _chain_marginal(full: bool, prefixes: Sequence[bool], last: bool) -> float:
+    """A chain holds only its LONGEST prefix as fact, where a parallel item holds every leg."""
+    return item_penalty_marginal(full, prefixes[-1], last)
 
 
 def load_merged(
@@ -26,22 +40,33 @@ def load_merged(
     """
     data_dir = Path(data_dir)
     if results_path is None:
-        results_path = data_dir / f"results_{dataset}.jsonl"
+        results_path = pool_results(dataset, root=data_dir)
     results_path = Path(results_path)
-    freq = pd.read_csv(data_dir / f"freq_table_{dataset}.csv")
+    # An N-hop table gains the canonical axes here, so every figure downstream reads one shape.
+    table = pd.read_csv(freq_table_path(dataset, root=data_dir))
+    freq = add_geomean_axis(add_canonical_axes(table))
     results = pd.read_json(results_path, lines=True)
 
     df = freq.merge(results, on="item_id", how="inner", suffixes=("", "_res"))
     if df.empty:
         raise ValueError(
-            f"no overlapping item_ids between freq_table_{dataset}.csv and "
+            f"no overlapping item_ids between {freq_table_path(dataset).name} and "
             f"{results_path.name} — did the eval run write results?"
         )
 
+    # The penalty is against the product over every hop, at any chain length.
     df["penalty"] = [
-        item_penalty(t, a, b)
-        for t, a, b in zip(df.correct_2hop, df.correct_a, df.correct_b, strict=True)
+        item_penalty(t, hops)
+        for t, hops in zip(df.correct_full, df.correct_hops, strict=True)
     ]
+    if "correct_prefixes" in df.columns:
+        # Isolates the last composition step, which is the combination itself on a parallel pool
+        # and the last hop on a chain.
+        marginal = item_penalty_over_legs if is_graph_dataset(dataset) else _chain_marginal
+        df["penalty_marginal"] = [
+            marginal(t, p, h[-1]) if len(p) else float("nan")
+            for t, p, h in zip(df.correct_full, df.correct_prefixes, df.correct_hops, strict=True)
+        ]
     df["is_longtail"], df["is_dense"] = _longtail_dense(df)
     return df
 
