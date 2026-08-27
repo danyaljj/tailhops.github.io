@@ -6,10 +6,10 @@ from its enwiki title and re-rendering the templated questions.
 from __future__ import annotations
 
 import argparse
-import glob
 import sys
 from dataclasses import replace
 
+from comptail.config import DATA_DIR
 from comptail.data.dataset import dump_items, load_items
 from comptail.data.schema import Entity, TwoHopItem
 from comptail.data.templated import SCHEMAS, _is_bare_qid
@@ -67,11 +67,11 @@ def repair_file(path: str, dry_run: bool) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("files", nargs="*", help="jsonl files (default: data/items_wd_*.jsonl)")
+    ap.add_argument("files", nargs="*", help="jsonl files (default: every built pool)")
     ap.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     args = ap.parse_args()
 
-    files = args.files or sorted(glob.glob("data/items_wd_*.jsonl"))
+    files = args.files or [str(p) for p in sorted(DATA_DIR.glob("*-hop/*/items*.jsonl"))]
     if not files:
         print("no files matched", file=sys.stderr)
         sys.exit(2)

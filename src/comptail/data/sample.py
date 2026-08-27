@@ -7,16 +7,15 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 
 import pandas as pd
 
-from comptail.config import DATA_DIR
+from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.paths import freq_table_path, items_path, variant_freq_base, variant_items_path
 
 
 def sample(dataset: str, n: int, seed: int) -> None:
-    data = Path(DATA_DIR)
-    freq = pd.read_parquet(data / f"freq_table_{dataset}.parquet")
+    freq = pd.read_parquet(freq_table_path(dataset, "parquet"))
     pool = len(freq)
 
     if n >= pool:
@@ -26,12 +25,13 @@ def sample(dataset: str, n: int, seed: int) -> None:
         print(f"[{dataset}] pool n={pool}; uniform random sample n={n} (seed={seed})")
         kept = freq.sample(n=n, random_state=seed).sort_index()
 
-    kept.to_parquet(data / f"freq_table_{dataset}_sample.parquet", index=False)
-    kept.to_csv(data / f"freq_table_{dataset}_sample.csv", index=False)
+    out_freq = variant_freq_base(dataset, "sample", create=True)
+    kept.to_parquet(out_freq.with_suffix(".parquet"), index=False)
+    kept.to_csv(out_freq.with_suffix(".csv"), index=False)
 
     keep_ids = set(kept.item_id)
-    src = data / f"items_{dataset}.jsonl"
-    out = data / f"items_{dataset}_sample.jsonl"
+    src = items_path(dataset)
+    out = variant_items_path(dataset, "sample", create=True)
     n_written = 0
     with src.open() as fin, out.open("w") as fout:
         for line in fin:
@@ -46,7 +46,7 @@ def sample(dataset: str, n: int, seed: int) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", default="wd_birthplace")
+    ap.add_argument("--dataset", default=DEFAULT_DATASET)
     ap.add_argument("--n", type=int, default=10000, help="number of items to sample")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()

@@ -8,7 +8,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
-from comptail.data.schema import Entity, TwoHopItem
+from comptail.data.schema import Entity, GraphItem, MultiHopItem, TwoHopItem
 
 
 def _entity_to_dict(e: Entity) -> dict:
@@ -57,6 +57,110 @@ def item_from_dict(d: dict) -> TwoHopItem:
         reasoning_type=d.get("reasoning_type"),
         aliases_expanded=d.get("aliases_expanded", False),
     )
+
+
+def multihop_to_dict(item: MultiHopItem) -> dict:
+    return {
+        "item_id": item.item_id,
+        "dataset": item.dataset,
+        "question": item.question,
+        "nodes": [_entity_to_dict(e) for e in item.nodes],
+        "sub_questions": list(item.sub_questions),
+        "prefix_questions": list(item.prefix_questions),
+        "head_qualifier": item.head_qualifier,
+        "reasoning_type": item.reasoning_type,
+        "aliases_expanded": item.aliases_expanded,
+    }
+
+
+def multihop_from_dict(d: dict) -> MultiHopItem:
+    return MultiHopItem(
+        item_id=d["item_id"],
+        dataset=d["dataset"],
+        question=d["question"],
+        nodes=tuple(_entity_from_dict(e) for e in d["nodes"]),
+        sub_questions=tuple(d.get("sub_questions") or ()),
+        prefix_questions=tuple(d.get("prefix_questions") or ()),
+        head_qualifier=d.get("head_qualifier"),
+        reasoning_type=d.get("reasoning_type"),
+        aliases_expanded=d.get("aliases_expanded", False),
+    )
+
+
+def graph_to_dict(item: GraphItem) -> dict:
+    return {
+        "item_id": item.item_id,
+        "dataset": item.dataset,
+        "question": item.question,
+        "nodes": [_entity_to_dict(e) for e in item.nodes],
+        "leg_spans": [list(span) for span in item.leg_spans],
+        "sub_questions": list(item.sub_questions),
+        "leg_questions": list(item.leg_questions),
+        "option_order": list(item.option_order),
+        "measurable": list(item.measurable),
+        "reasoning_type": item.reasoning_type,
+        "aliases_expanded": item.aliases_expanded,
+    }
+
+
+def graph_from_dict(d: dict) -> GraphItem:
+    return GraphItem(
+        item_id=d["item_id"],
+        dataset=d["dataset"],
+        question=d["question"],
+        nodes=tuple(_entity_from_dict(e) for e in d["nodes"]),
+        leg_spans=tuple((int(a), int(b)) for a, b in d.get("leg_spans") or ()),
+        sub_questions=tuple(d.get("sub_questions") or ()),
+        leg_questions=tuple(d.get("leg_questions") or ()),
+        option_order=tuple(int(i) for i in d.get("option_order") or ()),
+        measurable=tuple(int(i) for i in d.get("measurable") or ()),
+        reasoning_type=d.get("reasoning_type"),
+        aliases_expanded=d.get("aliases_expanded", False),
+    )
+
+
+def dump_graph_items(items: Iterable[GraphItem], path: str | Path) -> Path:
+    """Write parallel items as jsonl (one object per line). Returns the path."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for item in items:
+            fh.write(json.dumps(graph_to_dict(item), ensure_ascii=False) + "\n")
+    return path
+
+
+def load_graph_items(path: str | Path) -> list[GraphItem]:
+    """Read a jsonl file written by `dump_graph_items` back into `GraphItem`s."""
+    path = Path(path)
+    items: list[GraphItem] = []
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                items.append(graph_from_dict(json.loads(line)))
+    return items
+
+
+def dump_multihop_items(items: Iterable[MultiHopItem], path: str | Path) -> Path:
+    """Write N-hop items as jsonl (one object per line). Returns the path."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        for item in items:
+            fh.write(json.dumps(multihop_to_dict(item), ensure_ascii=False) + "\n")
+    return path
+
+
+def load_multihop_items(path: str | Path) -> list[MultiHopItem]:
+    """Read a jsonl file written by `dump_multihop_items` back into `MultiHopItem`s."""
+    path = Path(path)
+    items: list[MultiHopItem] = []
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                items.append(multihop_from_dict(json.loads(line)))
+    return items
 
 
 def dump_items(items: Iterable[TwoHopItem], path: str | Path) -> Path:

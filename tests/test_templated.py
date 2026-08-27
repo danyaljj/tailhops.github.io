@@ -57,8 +57,8 @@ def test_aliases_split_and_drop_canonical():
 def test_binding_maps_to_full_item():
     item = binding_to_item(_binding(), BIRTHPLACE_SCHEMA)
     assert item is not None
-    assert item.item_id == "wd_birthplace-Q782240"
-    assert item.dataset == "wd_birthplace"
+    assert item.item_id == "work_author_birthplace-Q782240"
+    assert item.dataset == "work_author_birthplace"
     assert item.question == "Where was the author of On the Origin of Species born?"
     assert item.sub_q_a == "Who was the author of On the Origin of Species?"
     assert item.sub_q_b == "Where was Charles Darwin born?"
@@ -126,11 +126,12 @@ def test_items_from_bindings_drops_bridge_with_multiple_answers():
 
 
 def test_sparql_not_exists_guards_follow_enforce_single():
-    # wd_birthplace sets enforce_single=False, enforcing single-valuedness in Python instead.
+    # work_author_birthplace sets enforce_single=False, enforcing single-valuedness in Python
+    # instead.
     assert "NOT EXISTS" not in BIRTHPLACE_SCHEMA.sparql(limit=5)
     # A schema anchored on a rare r2 can afford the server-side guard.
     strict = ChainSchema(
-        key="wd_strict",
+        node_names=("work", "author", "answer"),
         r1_pid="P50",
         r2_pid="P184",
         question_tmpl="Q {work}?",
@@ -142,5 +143,5 @@ def test_sparql_not_exists_guards_follow_enforce_single():
 
 
 def test_birthplace_schema_registered():
-    assert SCHEMAS["wd_birthplace"] is BIRTHPLACE_SCHEMA
+    assert SCHEMAS["work_author_birthplace"] is BIRTHPLACE_SCHEMA
     assert (BIRTHPLACE_SCHEMA.r1_pid, BIRTHPLACE_SCHEMA.r2_pid) == ("P50", "P19")

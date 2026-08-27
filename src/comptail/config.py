@@ -39,18 +39,8 @@ def model_tag(model: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip("-").lower() or "model"
 
 
-def out_path_for(
-    dataset: str, backend: str, model: str, effort: str | None, *, condition: str = CLOSED_BOOK
-) -> Path:
-    """Where one run's results are written: a `model/dataset/condition/effort` subdir for sweeps,
-    the flat legacy path otherwise, defined once here for the same reason as `model_tag`.
-    """
-    if backend == "openai" or effort is not None:
-        return (
-            DATA_DIR / "results" / model_tag(model) / dataset / condition
-            / (effort or "default") / f"results_{dataset}.jsonl"
-        )
-    return DATA_DIR / f"results_{dataset}.jsonl"
+# `out_path_for` lives in `data/paths.py`, which needs the hop registry this module must not
+# import.
 
 
 # --- models ------------------------------------------------------------------

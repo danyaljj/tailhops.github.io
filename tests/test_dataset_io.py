@@ -9,8 +9,8 @@ from comptail.data.schema import Entity, TwoHopItem
 def _sample():
     return [
         TwoHopItem(
-            item_id="wd_birthplace-1",
-            dataset="wd_birthplace",
+            item_id="work_author_birthplace-1",
+            dataset="work_author_birthplace",
             question="Who is the mother of the director of Film X?",
             head=Entity(name="Film X", qid="Q10", aliases=("Film X (1990)",),
                         wiki_title="Film X (1990 film)"),
@@ -22,8 +22,8 @@ def _sample():
             aliases_expanded=True,
         ),
         TwoHopItem(
-            item_id="wd_birthplace-2",
-            dataset="wd_birthplace",
+            item_id="work_author_birthplace-2",
+            dataset="work_author_birthplace",
             question="q2",
             head=Entity(name="UHF"),
             bridge=Entity(name="Orion Pictures"),
@@ -58,4 +58,4 @@ def test_dump_writes_one_json_object_per_line(tmp_path):
     dump_items(_sample(), path)
     lines = path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
-    assert json.loads(lines[0])["item_id"] == "wd_birthplace-1"
+    assert json.loads(lines[0])["item_id"] == "work_author_birthplace-1"

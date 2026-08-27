@@ -14,7 +14,6 @@ import requests
 
 from comptail.config import (
     ALIAS_MAX,
-    DATA_DIR,
     WDQS_ENUM_TIMEOUT_S,
     WDQS_ENUM_URL,
     WDQS_TIMEOUT_S,
@@ -22,6 +21,8 @@ from comptail.config import (
     WDQS_USER_AGENT,
 )
 from comptail.data.dataset import dump_items
+from comptail.data.naming import DEFAULT_DATASET, check_node_names, slug_from_nodes
+from comptail.data.paths import items_path
 from comptail.data.schema import Entity, TwoHopItem
 
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
@@ -47,7 +48,8 @@ class ChainSchema:
     strings.
     """
 
-    key: str
+    # Template parameter names, one per node, running head -> bridge -> answer.
+    node_names: tuple[str, ...]
     r1_pid: str
     r2_pid: str
     question_tmpl: str
@@ -60,6 +62,30 @@ class ChainSchema:
     # Enforce single-valued gold in SPARQL; set False when the guard is too expensive
     # and let :func:`items_from_bindings` enforce it in Python instead.
     enforce_single: bool = True
+
+    def __post_init__(self) -> None:
+        check_node_names(slug_from_nodes(self.node_names), self.node_names)
+        if len(self.node_names) != 3:
+            raise ValueError(f"{self.key}: a 2-hop schema needs 3 node names")
+
+    @property
+    def key(self) -> str:
+        """The dataset slug, which is the chain itself — see "Conventions & gotchas"."""
+        return slug_from_nodes(self.node_names)
+
+    @property
+    def n_hops(self) -> int:
+        return 2
+
+    @property
+    def n_entity_nodes(self) -> int:
+        """How many nodes carry an enwiki sitelink, which on a 2-hop schema is all of them."""
+        return 3
+
+    @property
+    def terminal_literal(self) -> bool:
+        """A 2-hop schema always ends on an entity, so its answer carries a popularity axis."""
+        return False
 
     def question(self, work_name: str) -> str:
         return self.question_tmpl.format(work=work_name)
@@ -124,7 +150,7 @@ WHERE {{
 # Place of birth (P19) is a structural leaf spanning megacities to hamlets, so the
 # answer axis reaches the deep tail while head and bridge stay unfiltered.
 BIRTHPLACE_SCHEMA = ChainSchema(
-    key="wd_birthplace",
+    node_names=("work", "author", "birthplace"),
     r1_pid="P50",  # author
     r2_pid="P19",  # place of birth
     question_tmpl="Where was the author of {work} born?",
@@ -242,6 +268,7 @@ def run_sparql(
     user_agent: str = WDQS_USER_AGENT,
     timeout_s: float = WDQS_TIMEOUT_S,
     session: requests.Session | None = None,
+    retries: int = _MAX_RETRIES,
 ) -> list[dict]:
     """Run a SPARQL SELECT and return the raw bindings, switching GET -> POST for long queries."""
     import time
@@ -251,7 +278,7 @@ def run_sparql(
     post = len(query) > _POST_THRESHOLD_CHARS
     backoff = 1.0
     last_status = 0
-    for attempt in range(_MAX_RETRIES + 1):
+    for attempt in range(retries + 1):
         # A heavy query can drop the socket, so treat that transport error as retryable.
         try:
             if post:
@@ -266,7 +293,7 @@ def run_sparql(
                     timeout=timeout_s,
                 )
         except requests.exceptions.RequestException:
-            if attempt >= _MAX_RETRIES:
+            if attempt >= retries:
                 raise
             time.sleep(min(backoff, 30.0))
             backoff = min(backoff * 2, 30.0)
@@ -277,18 +304,18 @@ def run_sparql(
             try:
                 return resp.json()["results"]["bindings"]
             except (ValueError, KeyError):
-                if attempt >= _MAX_RETRIES:
+                if attempt >= retries:
                     raise
                 time.sleep(min(backoff, 30.0))
                 backoff = min(backoff * 2, 30.0)
                 continue
         last_status = resp.status_code
-        if attempt < _MAX_RETRIES:
+        if attempt < retries:
             retry_after = resp.headers.get("Retry-After")
             delay = float(retry_after) if retry_after else backoff
             time.sleep(min(delay, 30.0))
             backoff = min(backoff * 2, 30.0)
-    raise RuntimeError(f"WDQS returned {last_status} after {_MAX_RETRIES} retries")
+    raise RuntimeError(f"WDQS returned {last_status} after {retries} retries")
 
 
 def build_items(
@@ -534,7 +561,7 @@ def build_items_diverse(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--schema", choices=list(SCHEMAS), default="wd_birthplace")
+    ap.add_argument("--schema", choices=list(SCHEMAS), default=DEFAULT_DATASET)
     ap.add_argument(
         "--limit", type=int, default=None, help="cap the SPARQL candidate pool (default: all)"
     )
@@ -560,7 +587,7 @@ def main() -> None:
     schema = SCHEMAS[args.schema]
     # Default the diverse path on when a plain LIMIT would clump on a few prolific authors.
     diverse = (schema.lead == "r1") if args.diverse is None else args.diverse
-    out = DATA_DIR / f"items_{schema.key}.jsonl"
+    out = items_path(schema.key, create=True)
     print(f"[{schema.key}] querying WDQS ({schema.r1_pid} -> {schema.r2_pid})"
           f"{' [diverse by bridge]' if diverse else ''}…")
     if diverse:
