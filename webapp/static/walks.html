@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mined walks · comptail</title>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/walks.css">
+</head>
+<body>
+
+<header class="top">
+  <h1>mined walks</h1>
+  <nav class="pages">
+    <a href="/" data-page="compose">compose</a>
+    <a href="/pools" data-page="pools">measured pools</a>
+    <a href="/walks" data-page="walks">mined walks</a>
+    <a href="/curves" data-page="curves">accuracy curves</a>
+  </nav>
+</header>
+
+<section class="topbar">
+  <div class="controls">
+    <input class="search inline" id="walk-q" type="search" autocomplete="off"
+           placeholder="filter by relation label or PID…">
+    <select id="walk-class" title="The head class the counts are read under."></select>
+    <select id="walk-sort" title="What each node shows on its face, and how the beam picks children.">
+      <option value="answers">distinct answers</option>
+      <option value="projected">projected entries</option>
+      <option value="paths">walk beyond</option>
+      <option value="heads">heads reached</option>
+      <option value="support">observations</option>
+      <option value="fanout">values per head</option>
+    </select>
+    <select id="walk-depth" title="Levels drawn below the root."></select>
+    <select id="walk-back" title="Levels of lead-in drawn ABOVE the root."></select>
+    <select id="walk-beam" title="Children drawn per node; the rest are counted, never dropped."></select>
+    <label class="check"><input type="checkbox" id="walk-all"> include paths the mining gates
+      drop</label>
+  </div>
+  <p class="hint" id="walk-count"></p>
+</section>
+
+<div id="walk-progress"></div>
+
+<section class="panel roots" id="roots-panel">
+  <div class="panel-head">
+    <h2>where a walk starts</h2>
+    <button class="ghost tiny" id="roots-collapse" type="button"
+            title="Fold the root picker away.">▸</button>
+  </div>
+  <div class="chips" id="walk-roots"></div>
+</section>
+
+<section class="panel walkpanel">
+  <div class="panel-head">
+    <h2 id="walk-title">the walk</h2>
+    <div class="crumbs" id="walk-crumbs"></div>
+    <div class="walkzoom">
+      <button class="ghost tiny" id="walk-zoom-out" type="button" title="Draw it smaller.">−</button>
+      <span class="hint" id="walk-zoom-level">100%</span>
+      <button class="ghost tiny" id="walk-zoom-in" type="button" title="Draw it larger.">+</button>
+      <button class="ghost tiny" id="walk-zoom-reset" type="button" title="Its own size.">reset</button>
+    </div>
+  </div>
+  <div class="walkwrap">
+    <div class="walkgraph" id="walk-graph"></div>
+    <aside class="walkside" id="walk-node"></aside>
+  </div>
+</section>
+
+<div id="walk-leads"></div>
+<div id="walk-fullboard"></div>
+
+<footer class="foot"><span id="foot-note"></span></footer>
+<script type="module" src="/js/walks.js"></script>
+</body>
+</html>

@@ -401,15 +401,31 @@ def test_a_generated_spec_is_blocked_until_the_caller_says_it_reviewed_the_wordi
     assert blockers["provisional"] == "confirm"
 
 
-def test_a_rejected_chain_and_a_single_hop_are_blocked_with_no_waiver_at_all(graph, tmp_path):
+def test_a_single_hop_is_blocked_with_no_waiver_at_all(graph, tmp_path):
     g, _ = graph
     spec = engine.build_spec_for(g, ["P1"], _labels(tmp_path))
     blockers = {b["reason"]: b["waiver"] for b in engine.build_blockers(g, ["P1"], spec)}
     assert blockers["single_hop"] == ""
+
+
+def test_a_chain_the_prior_refuses_is_waivable_because_the_prior_is_not_a_count(graph, tmp_path):
+    g, _ = graph
     repeated = engine.build_spec_for(g, ["P1", "P1"], _labels(tmp_path))
-    reasons = {b["reason"]: b["waiver"]
-               for b in engine.build_blockers(g, ["P1", "P1"], repeated)}
-    assert reasons["rejected"] == ""
+    blocker = next(b for b in engine.build_blockers(g, ["P1", "P1"], repeated)
+                   if b["reason"] == "rejected")
+    assert blocker["waiver"] == "unviable"
+    assert "same_property" in blocker["detail"]
+
+
+def test_a_chain_that_cannot_be_enumerated_at_all_stays_unwaivable(graph, tmp_path):
+    g, _ = graph
+    # A literal mid-chain has no outgoing edge, so the enumeration is empty by construction rather
+    # than merely unpromising.
+    assert engine.estimate_chain(g, ["P3", "P1"]).reject == "nonentity_middle"
+    spec = engine.build_spec_for(g, ["P3", "P1"], _labels(tmp_path))
+    blocker = next(b for b in engine.build_blockers(g, ["P3", "P1"], spec)
+                   if b["reason"] == "rejected")
+    assert blocker["waiver"] == ""
 
 
 def test_a_slug_another_chain_already_owns_can_never_be_built_over(graph, tmp_path,
@@ -430,14 +446,14 @@ def test_a_build_files_itself_by_hop_count_and_refuses_to_overwrite_unasked(grap
     monkeypatch.setattr(chains, "fetch_rows", lambda *a, **k: [])
     monkeypatch.setattr(engine, "dump_multihop_items",
                         lambda items, path: Path(path).write_text("{}\n"))
-    built = engine.build_dataset(spec, root=tmp_path)
+    built = engine.build_split(spec, root=tmp_path)
     # An empty pool is reported rather than written, so a failed build cannot shadow a real one.
     assert built["items"] == 0 and built["wrote"] is False
     out = tmp_path / "3-hop" / "work_author_school_year" / "items.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("{}\n")
     with pytest.raises(FileExistsError):
-        engine.build_dataset(spec, root=tmp_path)
+        engine.build_split(spec, root=tmp_path)
     assert engine.pool_state(spec.key, root=tmp_path)["items"] == 1
 
 

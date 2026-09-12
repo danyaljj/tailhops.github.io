@@ -6,19 +6,39 @@ from __future__ import annotations
 
 import csv
 import statistics
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 import requests
 
-from comptail.config import DATA_DIR
+# The freq/eval join is the package's, in `analysis/` where the architectural rule puts it; this
+# app only asks for it.
+from comptail.analysis.curves import BOTH as BOTH
+from comptail.analysis.curves import P_MAX as P_MAX
+from comptail.analysis.curves import P_MIN as P_MIN
+from comptail.analysis.curves import P_STEP as P_STEP
+from comptail.analysis.curves import ZERO_MODES as ZERO_MODES
+from comptail.analysis.curves import available_runs as available_runs
+from comptail.analysis.curves import curve as curve
+from comptail.analysis.curves import load_run as load_run
+from comptail.analysis.curves import measures_for as measures_for
+from comptail.config import (
+    CACHE_DIR,
+    DATA_DIR,
+    PAGEVIEWS_AGENT,
+    PAGEVIEWS_END,
+    PAGEVIEWS_FALLBACK_AGENTS,
+    PAGEVIEWS_OFFLINE,
+    PAGEVIEWS_PROJECT,
+    PAGEVIEWS_START,
+)
 from comptail.data import metapath, pargraph, parmeasure, relgraph, screen
 from comptail.data.chains import CHAIN_SPECS, ChainSpec
 from comptail.data.chains import KEEPABLE as KEEPABLE
 from comptail.data.chains import build_pool as build_pool
-from comptail.data.dataset import dump_multihop_items
+from comptail.data.split import dump_multihop_items
 from comptail.data.graphs import Combinator
 
 # The measurement itself lives in the package so the batch CLI and this app write one file the same
@@ -30,6 +50,7 @@ from comptail.data.measure import load_all_measurements as load_all_measurements
 from comptail.data.measure import load_measurements as load_measurements
 from comptail.data.measure import measure_chain as measure_chain
 from comptail.data.measure import save_measurements as save_measurements
+from comptail.data.measure import seconds_by_hops as seconds_by_hops
 from comptail.data.metapath import Gates, Metapath
 
 # The combination's own measurement, re-exported for the same reason the chain one is.
@@ -38,6 +59,7 @@ from comptail.data.parmeasure import append_parallel as append_parallel
 from comptail.data.parmeasure import load_all_parallel as load_all_parallel
 from comptail.data.parmeasure import measure_parallel as measure_parallel
 from comptail.data.paths import freq_table_base, items_path
+from comptail.data.progress import PhaseReporter, noop
 
 # The estimate itself is `relgraph.build_skeletons`' arithmetic generalized to any chain length,
 # and it lives in the package so the `extend` pass and this app compose one number the same way.
@@ -54,7 +76,13 @@ from comptail.data.relgraph import chain_rejects as _rejects
 from comptail.data.relgraph import estimate_chain as estimate_chain
 from comptail.data.screen import TARGET_PER_CELL, load_report
 from comptail.data.templated import SCHEMAS
-from comptail.freq.pageviews import PageviewsClient
+from comptail.freq.cache import CountCache
+from comptail.freq.pageviews import (
+    PageviewsClient,
+    PageviewsOfflineError,
+    ZeroOnMiss,
+    pageview_title,
+)
 from comptail.freq.pvtable import build_multihop_table
 
 # Where the class labels the template generator needs are cached, since relgraph writes none.
@@ -92,6 +120,10 @@ WALK_ORIGINS = 4
 # Rows one page of the whole-walk board holds, since the board ranks every mined path under a root
 # and there are 497,473 of them at the forest.
 WALK_BOARD_LIMIT = 50
+# Bin edges the curves page asks for by default: one per decade, which is what the CLI figure uses.
+CURVE_BINS = "decade"
+# Items a bin needs before it is drawn, the figure's own floor -- a sparser bin is all interval.
+CURVE_MIN_BIN = 10
 
 
 @dataclass
@@ -601,7 +633,16 @@ class Walks:
         return cached
 
 
-def load_walks(root: Path | None = None) -> Walks:
+def _walk_edges(base: Path, on_phase: PhaseReporter | None) -> Iterator[Metapath]:
+    """`metapath.iter_all_edges` with a phase per part file, since `aggregate` only folds it."""
+    for i, path in enumerate(sorted(base.glob(metapath.EDGE_GLOB))):
+        if on_phase:
+            on_phase(f"part-{i}")
+        yield from metapath.iter_metapaths(path)
+
+
+def load_walks(root: Path | None = None,
+               on_phase: PhaseReporter | None = None) -> Walks:
     """Every walk part file streamed once into the prefix tree, which is why the server does it
     lazily and keeps the result.
     """
@@ -609,13 +650,15 @@ def load_walks(root: Path | None = None) -> Walks:
     w = Walks(classes=metapath.class_labels(base / "class_labels.csv"),
               extents=metapath.load_extents(base / "class_extents.csv"),
               loaded_at=datetime.now().isoformat(timespec="seconds"))
-    for m in metapath.aggregate(metapath.iter_all_edges(base)):
+    for m in metapath.aggregate(_walk_edges(base, on_phase)):
         w.rows.setdefault(m.pids, {})[m.head_class] = m
         w.class_rows[m.head_class] = w.class_rows.get(m.head_class, 0) + 1
         # A class' draw at one depth is what its most-seen path there sums to, since every batch was
         # asked about every path — a rarer row saw only the batches it turned up in.
         key = (m.head_class, m.n_hops)
         w.walked[key] = max(w.walked.get(key, 0), m.sampled_heads)
+    if on_phase:
+        on_phase("fold")
     for pids, strata in w.rows.items():
         # The cross-class fold is stored beside the strata under the empty key, since it is the
         # page's default view and folding per request would refold it for every ranked child.
@@ -1065,11 +1108,13 @@ def parallel_detail(g: Graph, legs: list[list[str]], combinator: str,
 def screen_chain(
     spec: ChainSpec, *, sample_n: int = SCREEN_SAMPLE_N,
     session: requests.Session | None = None, client: PageviewsClient | None = None,
+    on_phase: PhaseReporter | None = None,
 ) -> dict:
     """Run the screener's whole per-candidate pass, pageviews included, and record it in the same
     report the CLI writes so an app-run screen is indistinguishable from a command-line one.
     """
-    rep = screen.screen_or_error(spec, sample_n=sample_n, session=session, client=client)
+    rep = screen.screen_or_error(spec, sample_n=sample_n, session=session, client=client,
+                                 on_phase=on_phase)
     screen.append_report(SCREEN_REPORT_CSV, rep)
     return {**asdict(rep), "failures": list(rep.failures), "passed": rep.passed}
 
@@ -1166,7 +1211,9 @@ class ClassLabels:
 def spec_for(g: Graph, pids: list[str], labels: ClassLabels) -> ChainSpec:
     """The PROVISIONAL `ChainSpec` a chain would be screened as, never one to build a pool from."""
     skel = estimate_chain(g, pids)
-    return relgraph.spec_from_skeleton(skel, g.props, labels.resolve([skel.head_class]))
+    return relgraph.spec_from_skeleton(
+        skel, g.props, labels.resolve([skel.head_class]), g.obj_sigs
+    )
 
 
 def spec_source(spec: ChainSpec) -> str:
@@ -1186,6 +1233,35 @@ def spec_source(spec: ChainSpec) -> str:
     lines += [f"    reasoning_type={spec.reasoning_type!r},",
               f"    terminal_literal={spec.terminal_literal!r},", ")"]
     return "\n".join(lines)
+
+
+def _slot(agent: str) -> str:
+    return (f"pageviews|{PAGEVIEWS_PROJECT}|all-access|{agent}"
+            f"|{PAGEVIEWS_START}-{PAGEVIEWS_END}")
+
+
+def pageview_axis() -> dict:
+    """Which popularity instrument this process reads, and how much of it the local cache holds."""
+    index = _slot(PAGEVIEWS_AGENT)
+    stocked, others = False, []
+    # A fallback slot is a different measurement, so the footer names the ones actually stocked.
+    fallbacks = []
+    try:
+        cache = CountCache(CACHE_DIR / "pageviews.sqlite")
+        try:
+            stocked = cache.has_prefix(index + "|views|")
+            # Naming the slots the cache DOES hold is what makes a mismatched agent visible here
+            # rather than as a build that fails on every title.
+            others = [s.split("|")[3] for s in cache.index_slots() if s != index]
+            fallbacks = [a for a in PAGEVIEWS_FALLBACK_AGENTS
+                         if cache.has_prefix(_slot(a) + "|views|")]
+        finally:
+            cache.close()
+    except Exception:  # noqa: BLE001 — a missing cache is a line the footer omits, not a crash
+        pass
+    return {"agent": PAGEVIEWS_AGENT, "project": PAGEVIEWS_PROJECT,
+            "window": f"{PAGEVIEWS_START}-{PAGEVIEWS_END}", "offline": PAGEVIEWS_OFFLINE,
+            "stocked": stocked, "other_agents": others, "fallback_agents": fallbacks}
 
 
 def thresholds() -> dict:
@@ -1262,7 +1338,7 @@ def _repo_relative(path: Path) -> str:
 
 
 def pool_state(key: str, root: Path | str | None = None) -> dict:
-    """What is on disk for a pool slug, since a built dataset is a file rather than a registry
+    """What is on disk for a pool slug, since a built split is a file rather than a registry
     entry.
     """
     path = items_path(key, root=root)
@@ -1278,9 +1354,15 @@ def build_blockers(g: Graph, pids: list[str], spec: ChainSpec) -> list[dict]:
     """Every reason this build should not simply run, each saying which flag may waive it."""
     out: list[dict] = []
     reject = estimate_chain(g, pids).reject
-    if reject:
+    if relgraph.fatal_reject(reject):
         out.append({"reason": "rejected", "waiver": "",
-                    "detail": f"a structural gate refuses this chain: {reject}"})
+                    "detail": f"this chain cannot be enumerated at all: {reject}"})
+    elif reject:
+        # Waivable because every remaining reason is a PRIOR read off the property table, and the
+        # estimate behind it runs 3.6x-75x low in general and ~2,000x low on the human-to-human
+        # family — so a gate refusing a chain is a reason to measure it, not to hide it.
+        out.append({"reason": "rejected", "waiver": "unviable",
+                    "detail": f"the property table's prior refuses this chain: {reject}"})
     if len(spec.relations) < 2:
         out.append({"reason": "single_hop", "waiver": "",
                     "detail": "a one-hop chain composes nothing and cannot state its own hop count "
@@ -1304,9 +1386,33 @@ def build_blockers(g: Graph, pids: list[str], spec: ChainSpec) -> list[dict]:
     return out
 
 
-def build_dataset(
+# Titles between progress callbacks, matching the pageview table's own interval — a cache probe
+# is one sqlite read, so reporting each one would cost more than the probe.
+_PROBE_ROWS = 500
+
+
+def missing_titles(items: Sequence[object], client: PageviewsClient, examples: int = 5,
+                   on_row: Callable[[int, int], None] | None = None) -> tuple[int, int, list[str]]:
+    """How many of a pool's titles the local pageview cache has never seen, since the popularity
+    axis is cache-only and a build should say how big the gap is rather than name one title.
+    """
+    titles = sorted({pageview_title(node) for item in items
+                     for node in item.entity_nodes()})  # type: ignore[attr-defined]
+    absent = []
+    for n, title in enumerate(titles, start=1):
+        if client.cached(title) is None:
+            absent.append(title)
+        if on_row and n % _PROBE_ROWS == 0:
+            on_row(n, len(titles))
+    if on_row:
+        on_row(len(titles), len(titles))
+    return len(absent), len(titles), absent[:examples]
+
+
+def build_split(
     spec: ChainSpec, *, session: requests.Session | None = None,
     keep: Iterable[str] = (), overwrite: bool = False, root: Path | str | None = None,
+    on_phase: PhaseReporter | None = None, zero_missing: bool = False,
 ) -> dict:
     """Run the templated build for one spec, then its pageview table, so one webapp build leaves
     the whole pipeline a reasoning sweep needs — including `pv_geomean`'s source columns.
@@ -1314,19 +1420,40 @@ def build_dataset(
     out = items_path(spec.key, root=root)
     if out.exists() and not overwrite:
         raise FileExistsError(f"{spec.key}: {out} already exists")
-    build = build_pool(spec, session=session, keep=keep)
+    phase = on_phase or noop
+    build = build_pool(spec, session=session, keep=keep, on_phase=phase)
     freq_rows = 0
+    freq_status = "empty"
+    freq_note = ""
+    freq_missing: tuple[int, int, list[str]] = (0, 0, [])
     # An empty pool is reported rather than written, so a failed build cannot shadow a real one.
     if build.items:
+        phase("write", 0, len(build.items))
         dump_multihop_items(build.items, items_path(spec.key, create=True, root=root))
-        # A freshly built pool's entities are routinely absent from the pvdump window, so this is
-        # the one intentional caller of the live pageview fallback in this file.
-        pv_client = PageviewsClient(offline=False)
+        phase("write", len(build.items), len(build.items))
+        # Cache-only: the popularity axis is the local pvdump and nothing about a build may leave
+        # this host, so a title the cache has never seen is reported rather than fetched.
+        pv_client = ZeroOnMiss() if zero_missing else PageviewsClient()
         try:
-            freq_df = build_multihop_table(
-                build.items, freq_table_base(spec.key, create=True, root=root), pv_client
-            )
-            freq_rows = len(freq_df)
+            # Counted up front rather than raised on the first one, since "4 of 1,940 titles are
+            # not in the cache" is the number that decides what to do and one name is not.
+            phase("probe")
+            freq_missing = missing_titles(build.items, pv_client,
+                                          on_row=lambda d, n: phase("probe", d, n))
+            if freq_missing[0] and not zero_missing:
+                freq_status = "missing"
+            else:
+                phase("pageviews", 0, len(build.items))
+                freq_df = build_multihop_table(
+                    build.items, freq_table_base(spec.key, create=True, root=root), pv_client,
+                    on_row=lambda d, n: phase("pageviews", d, n),
+                )
+                freq_rows = len(freq_df)
+                freq_status = "ok_with_zeros" if freq_missing[0] else "ok"
+        except PageviewsOfflineError as exc:
+            # The items are already on disk, so a missing axis is a warning on a finished build.
+            freq_status = "missing"
+            freq_note = str(exc)
         finally:
             pv_client.close()
     with_alias, measurable = build.alias_coverage
@@ -1337,7 +1464,11 @@ def build_dataset(
         "wrote": bool(build.items), "registered": is_registered(spec),
         "pool": pool_state(spec.key, root=root),
         "alias_coverage": {"with_alias": with_alias, "entities": measurable},
-        "freq_rows": freq_rows,
+        "freq_rows": freq_rows, "freq_status": freq_status, "freq_note": freq_note,
+        "freq_missing": {"titles": freq_missing[0], "of": freq_missing[1],
+                         "examples": freq_missing[2]},
+        "freq_axis": pageview_axis(),
+        "freq_fix": f"python -m comptail.freq.pvtable --split {spec.key}",
         "examples": [{"item_id": i.item_id, "question": i.question, "answer": i.answer.name}
                      for i in build.items[:5]],
     }

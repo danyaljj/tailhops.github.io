@@ -1,0 +1,12 @@
+/* Accuracy against the generalized mean of the chain's node pageviews, one line per effort rung. */
+.topbar { padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+.panel, .tiles, #c-detail > .panel { margin: 12px 20px; }
+.pslider { padding: 10px 14px; }
+.prow { display: flex; gap: 12px; align-items: center; }
+.prow input[type="range"] { flex: 1 1 auto; min-width: 180px; accent-color: var(--accent); }
+.pend { color: var(--muted); font-size: 13px; width: 2em; text-align: center; }
+.preadout { min-width: 17em; font-size: 13px; font-variant-numeric: tabular-nums;
+  color: var(--ink-2); }
+#c-presets { margin-top: 8px; }
+#c-plot { height: 460px; }
+.tiles { margin-top: 0; }
