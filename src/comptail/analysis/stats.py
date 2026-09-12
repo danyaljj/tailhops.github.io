@@ -28,6 +28,48 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float, float]:
     return p, max(0.0, center - half), min(1.0, center + half)
 
 
+def log_bins(x: np.ndarray, n: int = 12) -> np.ndarray:
+    """`n` log-spaced bin edges spanning the nonzero range of `x`."""
+    nz = x[x > 0]
+    lo, hi = np.log10(nz.min()), np.log10(nz.max())
+    return np.logspace(lo, hi, n + 1)
+
+
+def decade_bins(x: np.ndarray) -> np.ndarray:
+    """Bin edges on the log ticks (..., 10^1, 10^2, ...) spanning the nonzero range of `x`."""
+    nz = x[x > 0]
+    lo = int(np.floor(np.log10(nz.min())))
+    hi = int(np.floor(np.log10(nz.max()))) + 1  # one past the top decade, so its items land in it
+    return np.logspace(lo, hi, hi - lo + 1)
+
+
+def binned_counts(x: np.ndarray, ok: np.ndarray, bins: np.ndarray):
+    """Per-bin (geometric center, n, k) over the nonzero entries of `x`, skipping empty bins."""
+    mask = x > 0
+    x, ok = x[mask], ok[mask].astype(float)
+    idx = np.digitize(x, bins) - 1
+    centers, counts, hits = [], [], []
+    for b in range(len(bins) - 1):
+        sel = idx == b
+        n = int(sel.sum())
+        if n == 0:
+            continue
+        centers.append(np.sqrt(bins[b] * bins[b + 1]))  # geometric center
+        counts.append(n)
+        hits.append(int(ok[sel].sum()))
+    return np.array(centers), np.array(counts), np.array(hits)
+
+
+def binned_rate(freq: np.ndarray, correct: np.ndarray, bins: np.ndarray):
+    """Per-bin accuracy of `correct` (0/1) against `freq`, as (centers, rate, lo, hi, n) with Wilson
+    bounds.
+    """
+    centers, counts, hits = binned_counts(freq, correct, bins)
+    rates = [wilson(int(k), int(n)) for k, n in zip(hits, counts, strict=True)]
+    return (centers, np.array([r[0] for r in rates]), np.array([r[1] for r in rates]),
+            np.array([r[2] for r in rates]), counts)
+
+
 def chance_corrected(acc: float, floor: float) -> float:
     """Accuracy rescaled so a pure guesser scores 0 and a perfect answerer still scores 1."""
     if not 0.0 <= floor < 1.0:

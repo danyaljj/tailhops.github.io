@@ -79,7 +79,7 @@ def test_the_cell_table_reports_the_design_size_not_the_partial_rungs():
     assert "| tt | 2,000 | 10.0% | 12.0% |" in body
 
 
-def test_a_dataset_without_scenarios_says_so_rather_than_failing():
+def test_a_split_without_scenarios_says_so_rather_than_failing():
     assert "no factorial design" in cells_section("work_author_birthplace", pd.DataFrame())
     # The power table still stands on its own, since it is arithmetic not data.
     assert "detectable gap" in power_section(pd.DataFrame())

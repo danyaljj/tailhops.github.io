@@ -19,7 +19,7 @@ from comptail.eval.io import load_results
 class DepthLadder:
     """One rung's accuracy at every truncation depth, indexed from 1 rather than 0."""
 
-    dataset: str
+    split: str
     model: str
     effort: str
     condition: str
@@ -34,7 +34,7 @@ class DepthLadder:
 
     def __post_init__(self) -> None:
         if len(self.acc) != self.n_hops or len(self.n) != self.n_hops:
-            raise ValueError(f"{self.dataset}: a {self.n_hops}-hop ladder needs that many rungs")
+            raise ValueError(f"{self.split}: a {self.n_hops}-hop ladder needs that many rungs")
 
     def at(self, depth: int) -> float:
         return self.acc[depth - 1]
@@ -48,7 +48,7 @@ class DepthLadder:
     def stats(self, depth: int) -> PenaltyStats:
         """This depth read as its own chain, so `penalty` and `has_headroom` are the repo's own."""
         if not self.acc_hop:
-            raise ValueError(f"{self.dataset}: no single-hop controls, so no penalty is defined")
+            raise ValueError(f"{self.split}: no single-hop controls, so no penalty is defined")
         return PenaltyStats(
             n=self.n[depth - 1],
             acc_full=self.acc[depth - 1],
@@ -91,7 +91,7 @@ def _rate(flags: list[bool]) -> float:
 
 
 def load_depth_ladder(
-    dataset: str,
+    split: str,
     model: str,
     effort: str,
     *,
@@ -101,8 +101,8 @@ def load_depth_ladder(
     """Read one rung's ladder, preferring the frozen `depth/{d}/` files and falling back to slicing
     the rung's own run, which already asked every truncation.
     """
-    run = results_dir(dataset, model, effort, condition=condition, root=root)
-    rung_file = run / f"results_{dataset}.jsonl"
+    run = results_dir(split, model, effort, condition=condition, root=root)
+    rung_file = run / f"results_{split}.jsonl"
     rung = load_results(rung_file) if rung_file.exists() and rung_file.stat().st_size else []
 
     n_hops = 0
@@ -115,16 +115,16 @@ def load_depth_ladder(
             key=lambda p: int(p.name),
             reverse=True,
         ):
-            rows = load_depth_results(guess / f"results_{dataset}.jsonl")
+            rows = load_depth_results(guess / f"results_{split}.jsonl")
             if rows:
                 n_hops = rows[0].n_hops
                 break
     if not n_hops:
-        raise FileNotFoundError(f"no {condition}/{effort} results for {dataset} under {run}")
+        raise FileNotFoundError(f"no {condition}/{effort} results for {split} under {run}")
 
     ns, accs, sources = [], [], []
     for depth in range(1, n_hops + 1):
-        path = depth_results_path(dataset, model, effort, depth, condition=condition, root=root)
+        path = depth_results_path(split, model, effort, depth, condition=condition, root=root)
         if path.exists() and path.stat().st_size:
             rows = load_depth_results(path)
             ns.append(len(rows))
@@ -135,12 +135,12 @@ def load_depth_ladder(
             accs.append(_rate([slice_result(r, depth) for r in rung]))
             sources.append(ADOPTED)
         else:
-            raise FileNotFoundError(f"depth {depth} of {dataset}/{effort} has no results")
+            raise FileNotFoundError(f"depth {depth} of {split}/{effort} has no results")
 
     acc_hop = tuple(
         _rate([r.correct_hops[h] for r in rung]) for h in range(n_hops)
     ) if rung else ()
     return DepthLadder(
-        dataset=dataset, model=model, effort=effort, condition=condition, n_hops=n_hops,
+        split=split, model=model, effort=effort, condition=condition, n_hops=n_hops,
         n=tuple(ns), acc=tuple(accs), acc_hop=acc_hop, source=tuple(sources),
     )

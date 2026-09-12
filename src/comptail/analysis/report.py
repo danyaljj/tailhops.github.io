@@ -61,15 +61,15 @@ def stats_for(results: Sequence) -> PenaltyStats:
 
 
 # --- the ladder --------------------------------------------------------------
-def ladder_section(dataset: str, model: str, efforts: list[str], condition: str) -> str:
+def ladder_section(split: str, model: str, efforts: list[str], condition: str) -> str:
     """One row per rung: composed accuracy with its interval, every hop, and both penalties."""
-    slots = chain_shape(dataset)[1]
+    slots = chain_shape(split)[1]
     hop_names = [f"acc({s})" for s in slots[1:]] or ["acc(hop)"]
     headers = ["effort", "n", "acc(full)", "95% CI", *hop_names, "∏acc", "penalty",
                "marginal", "headroom"]
     rows = []
     for effort in efforts:
-        results = load_results(run_results_path(dataset, model, effort, condition=condition))
+        results = load_results(run_results_path(split, model, effort, condition=condition))
         if not results:
             continue
         st = stats_for(results)
@@ -88,15 +88,15 @@ def ladder_section(dataset: str, model: str, efforts: list[str], condition: str)
 
 
 # --- the factorial cells and what they can resolve ---------------------------
-def cell_frame(dataset: str, model: str, efforts: list[str], condition: str) -> pd.DataFrame:
+def cell_frame(split: str, model: str, efforts: list[str], condition: str) -> pd.DataFrame:
     """One row per (scenario, effort) with its realised n and composed accuracy."""
-    freq = pd.read_csv(freq_table_path(dataset))
+    freq = pd.read_csv(freq_table_path(split))
     if "scenario" not in freq.columns:
         return pd.DataFrame()
     scen = dict(zip(freq.item_id, freq.scenario, strict=True))
     rows = []
     for effort in efforts:
-        results = load_results(run_results_path(dataset, model, effort, condition=condition))
+        results = load_results(run_results_path(split, model, effort, condition=condition))
         by_cell: dict[str, list] = {}
         for r in results:
             code = scen.get(r.item_id)
@@ -109,12 +109,12 @@ def cell_frame(dataset: str, model: str, efforts: list[str], condition: str) -> 
     return pd.DataFrame(rows)
 
 
-def cells_section(dataset: str, cells: pd.DataFrame) -> str:
+def cells_section(split: str, cells: pd.DataFrame) -> str:
     """Composed accuracy per cell across the ladder, which is the factorial figure as numbers."""
     if cells.empty:
-        return "_This dataset carries no `scenario` column, so it has no factorial design._"
+        return "_This split carries no `scenario` column, so it has no factorial design._"
     efforts = list(dict.fromkeys(cells.effort))
-    slots = factorial_slots(dataset, cells.scenario.iloc[0])
+    slots = factorial_slots(split, cells.scenario.iloc[0])
     grid = cells.pivot_table(index="scenario", columns="effort", values="acc_full")
     ns = cells.pivot_table(index="scenario", columns="effort", values="n")
     # The design's cell size, taken over the best-covered rung so a partial rung cannot understate
@@ -157,7 +157,7 @@ def power_section(cells: pd.DataFrame, per_cell_targets: Sequence[int] = (500, 1
 
 
 # --- the depth ladder --------------------------------------------------------
-def depth_section(dataset: str, model: str, efforts: list[str], condition: str) -> str:
+def depth_section(split: str, model: str, efforts: list[str], condition: str) -> str:
     """One row per truncation depth of the deepest available rung, plus the accuracy of every rung
     at that depth, so a decay reads as the cost of adding a hop.
     """
@@ -166,13 +166,13 @@ def depth_section(dataset: str, model: str, efforts: list[str], condition: str) 
     ladders = {}
     for effort in efforts:
         try:
-            ladders[effort] = load_depth_ladder(dataset, model, effort, condition=condition)
+            ladders[effort] = load_depth_ladder(split, model, effort, condition=condition)
         except FileNotFoundError:
             continue
     if not ladders:
         return f"_No {condition} depth ladder._"
 
-    slots = chain_shape(dataset)[1]
+    slots = chain_shape(split)[1]
     ref = next(iter(ladders.values()))
     # The item count rides in each rung's own header, or a rung still being written reads as a
     # measurement.
@@ -203,11 +203,11 @@ def depth_section(dataset: str, model: str, efforts: list[str], condition: str) 
 
 
 # --- the continuous read, which uses every item rather than only the design ---
-def regression_section(dataset: str, model: str, effort: str, condition: str) -> str:
+def regression_section(split: str, model: str, effort: str, condition: str) -> str:
     """The multi-axis popularity regression, which spends no items on a quartile cut."""
-    path = run_results_path(dataset, model, effort, condition=condition)
+    path = run_results_path(split, model, effort, condition=condition)
     try:
-        df = load_merged(dataset, results_path=path)
+        df = load_merged(split, results_path=path)
     except (FileNotFoundError, ValueError) as exc:
         return f"_Regression unavailable: {exc}_"
     fit = popularity_regression(df)
@@ -224,13 +224,13 @@ def regression_section(dataset: str, model: str, effort: str, condition: str) ->
 
 
 # --- H3's leakage gate -------------------------------------------------------
-def leakage_section(dataset: str, model: str, efforts: list[str]) -> str:
+def leakage_section(split: str, model: str, efforts: list[str]) -> str:
     """The open-book curve recomputed on items whose composed episode never saw the gold."""
     headers = ["effort", "n", "acc(all)", "leaked", "n(clean)", "acc(clean)", "Δ"]
     rows = []
     for effort in efforts:
-        path = run_results_path(dataset, model, effort, condition=OPEN_BOOK)
-        traces_path = path.parent / f"traces_{dataset}.jsonl"
+        path = run_results_path(split, model, effort, condition=OPEN_BOOK)
+        traces_path = path.parent / f"traces_{split}.jsonl"
         if not traces_path.exists():
             continue
         leaked = {
@@ -261,46 +261,46 @@ def leakage_section(dataset: str, model: str, efforts: list[str]) -> str:
     )
 
 
-def build_report(dataset: str, model: str, backend: str = "vllm") -> str:
-    """Assemble the whole markdown report for one (dataset, model)."""
-    n_hops, slots = chain_shape(dataset)
+def build_report(split: str, model: str, backend: str = "vllm") -> str:
+    """Assemble the whole markdown report for one (split, model)."""
+    n_hops, slots = chain_shape(split)
     parts = [
-        f"# {dataset} — {model}",
+        f"# {split} — {model}",
         "",
         f"{n_hops}-hop chain over {'·'.join(slots)}.",
     ]
     cells = pd.DataFrame()
     for condition in (CLOSED_BOOK, OPEN_BOOK):
-        efforts = available_efforts(dataset, model, backend, condition=condition)
+        efforts = available_efforts(split, model, backend, condition=condition)
         if not efforts:
             continue
         parts += [f"\n## Effort ladder — {condition}", "", ladder_section(
-            dataset, model, efforts, condition)]
+            split, model, efforts, condition)]
         parts += [f"\n## Depth ladder — {condition}", "", depth_section(
-            dataset, model, efforts, condition)]
+            split, model, efforts, condition)]
         if condition == CLOSED_BOOK:
-            cells = cell_frame(dataset, model, efforts, condition)
-            parts += [f"\n## Factorial cells — {condition}", "", cells_section(dataset, cells)]
+            cells = cell_frame(split, model, efforts, condition)
+            parts += [f"\n## Factorial cells — {condition}", "", cells_section(split, cells)]
             parts += ["\n## Continuous popularity regression", "",
-                      regression_section(dataset, model, efforts[-1], condition)]
+                      regression_section(split, model, efforts[-1], condition)]
     parts += ["\n## Power", "", power_section(cells)]
-    open_efforts = available_efforts(dataset, model, backend, condition=OPEN_BOOK)
-    parts += ["\n## Open-book leakage gate", "", leakage_section(dataset, model, open_efforts)]
+    open_efforts = available_efforts(split, model, backend, condition=OPEN_BOOK)
+    parts += ["\n## Open-book leakage gate", "", leakage_section(split, model, open_efforts)]
     return "\n".join(parts) + "\n"
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--split", required=True)
     ap.add_argument("--model", required=True)
     ap.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
     ap.add_argument("--out", type=Path, default=None, help="override the markdown path")
     args = ap.parse_args()
 
-    text = build_report(args.dataset, args.model, args.backend)
-    name = f"report_{args.dataset}__{model_tag(args.model)}.md"
+    text = build_report(args.split, args.model, args.backend)
+    name = f"report_{args.split}__{model_tag(args.model)}.md"
     # Model level rather than a condition dir, since the report reads both ladders.
-    out = args.out or figure_dir(args.dataset, args.model) / name
+    out = args.out or figure_dir(args.split, args.model) / name
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
     print(text)

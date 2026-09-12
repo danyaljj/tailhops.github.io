@@ -52,3 +52,14 @@ def test_ols_singular_design_falls_back_to_pinv():
     # fitted values still recover y despite the singular normal matrix
     fitted = X @ res.coef
     assert np.allclose(fitted, y, atol=1e-6)
+
+
+def test_plots_reads_the_binning_from_here():
+    """The binning moved into this module so `analysis/curves.py` can bin without matplotlib; the
+    figures must go on calling the SAME functions rather than keeping a copy.
+    """
+    from comptail.analysis import plots, stats
+
+    assert plots.log_bins is stats.log_bins
+    assert plots.decade_bins is stats.decade_bins
+    assert plots.binned_rate is stats.binned_rate

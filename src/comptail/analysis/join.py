@@ -15,7 +15,7 @@ from comptail.analysis.penalty import (
     item_penalty_over_legs,
 )
 from comptail.config import DATA_DIR
-from comptail.data import is_graph_dataset
+from comptail.data import is_graph_split
 from comptail.data.paths import freq_table_path
 from comptail.data.paths import results_path as pool_results
 from comptail.freq.pvtable import add_canonical_axes, add_geomean_axis
@@ -31,7 +31,7 @@ def _chain_marginal(full: bool, prefixes: Sequence[bool], last: bool) -> float:
 
 
 def load_merged(
-    dataset: str,
+    split: str,
     data_dir: str | Path = DATA_DIR,
     results_path: str | Path | None = None,
 ) -> pd.DataFrame:
@@ -40,17 +40,17 @@ def load_merged(
     """
     data_dir = Path(data_dir)
     if results_path is None:
-        results_path = pool_results(dataset, root=data_dir)
+        results_path = pool_results(split, root=data_dir)
     results_path = Path(results_path)
     # An N-hop table gains the canonical axes here, so every figure downstream reads one shape.
-    table = pd.read_csv(freq_table_path(dataset, root=data_dir))
+    table = pd.read_csv(freq_table_path(split, root=data_dir))
     freq = add_geomean_axis(add_canonical_axes(table))
     results = pd.read_json(results_path, lines=True)
 
     df = freq.merge(results, on="item_id", how="inner", suffixes=("", "_res"))
     if df.empty:
         raise ValueError(
-            f"no overlapping item_ids between {freq_table_path(dataset).name} and "
+            f"no overlapping item_ids between {freq_table_path(split).name} and "
             f"{results_path.name} — did the eval run write results?"
         )
 
@@ -62,7 +62,7 @@ def load_merged(
     if "correct_prefixes" in df.columns:
         # Isolates the last composition step, which is the combination itself on a parallel pool
         # and the last hop on a chain.
-        marginal = item_penalty_over_legs if is_graph_dataset(dataset) else _chain_marginal
+        marginal = item_penalty_over_legs if is_graph_split(split) else _chain_marginal
         df["penalty_marginal"] = [
             marginal(t, p, h[-1]) if len(p) else float("nan")
             for t, p, h in zip(df.correct_full, df.correct_prefixes, df.correct_hops, strict=True)

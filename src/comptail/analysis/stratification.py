@@ -11,7 +11,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import freq_table_path, items_path, variant_freq_base, variant_items_path
 from comptail.freq.pvtable import leg_axes, node_axes
 
@@ -148,7 +148,7 @@ def _print_cells(label: str, df: pd.DataFrame, axes: tuple[str, ...]) -> None:
 
 
 def stratify(
-    dataset: str,
+    split: str,
     per_cell: int | None,
     target: int,
     seed: int,
@@ -157,7 +157,7 @@ def stratify(
     min_cell: int = MIN_CELL,
     quantiles: tuple[float, float] = (TAIL_Q, DENSE_Q),
 ) -> None:
-    freq = pd.read_parquet(freq_table_path(dataset, "parquet"))
+    freq = pd.read_parquet(freq_table_path(split, "parquet"))
     axes = axes_for(freq)
     n_cells = 2 ** len(axes)
     thresholds = {ax: quantile_bounds(freq[ax].to_numpy(), quantiles) for ax in axes}
@@ -169,7 +169,7 @@ def stratify(
     if balance:
         per_cell = min(scenario_counts(designed, axes).values())
 
-    print(f"[{dataset}] pool n={len(freq)}; factorial on {' x '.join(axes)} "
+    print(f"[{split}] pool n={len(freq)}; factorial on {' x '.join(axes)} "
           f"(per_cell={per_cell or target // n_cells}"
           f"{' [balanced to smallest cell]' if balance else ''}, seed={seed})")
     tail_dense = (
@@ -187,7 +187,7 @@ def stratify(
     smallest = min(scenario_counts(designed, axes).values())
     if smallest < min_cell:
         raise SystemExit(
-            f"[{dataset}] REFUSING to write: the smallest design cell holds {smallest} items "
+            f"[{split}] REFUSING to write: the smallest design cell holds {smallest} items "
             f"(< --min-cell {min_cell}). The all-tail corner needs an item in the bottom "
             f"{quantiles[0]:.0%} of every axis at once, which this pool is too small or too "
             "correlated to supply — read it with the continuous regression in analysis/stats.py "
@@ -198,13 +198,13 @@ def stratify(
                              target=target, seed=seed)
     _print_cells("after", kept, axes)
 
-    out_freq = variant_freq_base(dataset, out_suffix, create=True)
+    out_freq = variant_freq_base(split, out_suffix, create=True)
     kept.to_parquet(out_freq.with_suffix(".parquet"), index=False)
     kept.to_csv(out_freq.with_suffix(".csv"), index=False)
 
     keep_ids = set(kept.item_id)
-    src = items_path(dataset)
-    out = variant_items_path(dataset, out_suffix, create=True)
+    src = items_path(split)
+    out = variant_items_path(split, out_suffix, create=True)
     n_written = 0
     with src.open() as fin, out.open("w") as fout:
         for line in fin:
@@ -212,7 +212,7 @@ def stratify(
                 fout.write(line)
                 n_written += 1
 
-    print(f"[{dataset}] kept {len(kept)}/{len(freq)} -> {out.name} "
+    print(f"[{split}] kept {len(kept)}/{len(freq)} -> {out.name} "
           f"(items_written={n_written})")
     if n_written != len(kept):
         print(f"  WARNING: {len(kept) - n_written} kept ids missing from {src.name}")
@@ -220,7 +220,7 @@ def stratify(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", default=DEFAULT_DATASET)
+    ap.add_argument("--split", default=DEFAULT_SPLIT)
     ap.add_argument("--per-cell", type=int, default=None,
                     help="cap rows per scenario cell (default: target // 2**n_axes)")
     ap.add_argument("--target", type=int, default=2000, help="total target when --per-cell unset")
@@ -240,7 +240,7 @@ def main() -> None:
                     help="quantile above which it counts as dense; equal to --tail-q keeps every "
                          "item, raising it drops everything between the two cuts")
     args = ap.parse_args()
-    stratify(args.dataset, args.per_cell, args.target, args.seed, balance=args.balance,
+    stratify(args.split, args.per_cell, args.target, args.seed, balance=args.balance,
              out_suffix=args.out_suffix, min_cell=args.min_cell,
              quantiles=(args.tail_q, args.dense_q))
 

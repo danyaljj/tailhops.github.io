@@ -10,7 +10,7 @@ import numpy as np
 
 from comptail.analysis.plots import REASONING_MODEL_DEFAULT, plot_token_hist
 from comptail.config import CLOSED_BOOK, OPEN_BOOK
-from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import out_path_for
 from comptail.eval.io import load_traces
 from comptail.eval.runner import EFFORT_LEVELS, FULL_HOP
@@ -34,15 +34,15 @@ def _hop(trace, which: str):
     return next((h for h in trace.hops if h.which == which), None)
 
 
-def _load(dataset: str, model: str, condition: str = CLOSED_BOOK) -> dict[str, list]:
+def _load(split: str, model: str, condition: str = CLOSED_BOOK) -> dict[str, list]:
     """{effort: [ItemTrace, ...]} for every effort level with a trace file, `condition` selecting
     one of the two retrieval ladders that share the rung names.
     """
     out: dict[str, list] = {}
     for effort in EFFORT_ORDER:
         # Traces sit beside the results, so derive the directory from the one path definition.
-        results = out_path_for(dataset, "vllm", model, effort, condition=condition)
-        path = results.parent / f"traces_{dataset}.jsonl"
+        results = out_path_for(split, "vllm", model, effort, condition=condition)
+        path = results.parent / f"traces_{split}.jsonl"
         if path.exists():
             out[effort] = load_traces(path)
         else:
@@ -78,7 +78,7 @@ def summarize(traces_by_effort: dict[str, list], which: str, model: str) -> None
 
 
 def render_token_hist(
-    traces_by_effort: dict[str, list], which: str, dataset: str, model: str,
+    traces_by_effort: dict[str, list], which: str, split: str, model: str,
     condition: str = CLOSED_BOOK,
 ) -> None:
     """Pull the per-effort thinking-token counts out of the traces and hand them to the figure in
@@ -89,7 +89,7 @@ def render_token_hist(
         for effort, traces in traces_by_effort.items()
     }
     budgets = {effort: _budget_for(effort) for effort in traces_by_effort}
-    plot_token_hist(tokens_by_effort, budgets, dataset, model, which, condition)
+    plot_token_hist(tokens_by_effort, budgets, split, model, which, condition)
 
 
 def print_examples(traces_by_effort: dict[str, list], which: str, n: int, only: str) -> None:
@@ -119,7 +119,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--dataset", default=DEFAULT_DATASET)
+    ap.add_argument("--split", default=DEFAULT_SPLIT)
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     # Not a fixed choice list: a 3-hop chain also carries hop 'c' and the 'p2' prefix.
     ap.add_argument("--which", default=FULL_HOP,
@@ -133,10 +133,10 @@ def main() -> None:
                     help="which ladder's traces to read")
     args = ap.parse_args()
 
-    traces_by_effort = _load(args.dataset, args.model, args.condition)
+    traces_by_effort = _load(args.split, args.model, args.condition)
     if not traces_by_effort:
         raise SystemExit(
-            f"no trace files for {args.dataset} / {args.model} — re-run the sweep "
+            f"no trace files for {args.split} / {args.model} — re-run the sweep "
             "(traces are cached by default now: scripts/run_reasoning_sweep.slurm)"
         )
 
@@ -145,7 +145,7 @@ def main() -> None:
         raise SystemExit(f"--which must be one of {sorted(labels)}, got {args.which!r}")
 
     summarize(traces_by_effort, args.which, args.model)
-    render_token_hist(traces_by_effort, args.which, args.dataset, args.model, args.condition)
+    render_token_hist(traces_by_effort, args.which, args.split, args.model, args.condition)
     if args.examples:
         print_examples(traces_by_effort, args.which, args.examples, args.only)
 

@@ -1,4 +1,4 @@
-"""Every `plot_*` figure in one place, each saving under `figure_dir(dataset, model, condition)`
+"""Every `plot_*` figure in one place, each saving under `figure_dir(split, model, condition)`
 and returning the path it wrote; run `python -m comptail.analysis.plots --help` for the per-figure
 subcommands.
 """
@@ -13,17 +13,21 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mtick
 import numpy as np
 import pandas as pd
-from matplotlib.colors import LinearSegmentedColormap
 
 from comptail import config
 from comptail.analysis.join import load_merged
-from comptail.analysis.stats import wilson
+from comptail.analysis.palette import (
+    CONDITION_GEOMEAN_RAMP,
+    CONDITION_MARKER,
+    sample_ramp,
+)
+from comptail.analysis.stats import binned_rate, decade_bins, log_bins, wilson
 from comptail.config import CLOSED_BOOK, FIGURES_DIR, OPEN_BOOK, model_tag
-from comptail.data import BASE_DATASETS, CHAIN_DATASETS, GRAPH_DATASETS
-from comptail.data import DATASETS as TWOHOP_DATASETS
+from comptail.data import BASE_SPLITS, CHAIN_SPLITS, GRAPH_SPLITS
+from comptail.data import SPLITS as TWOHOP_SPLITS
 from comptail.data.chains import CHAIN_SPECS
 from comptail.data.graphs import GRAPH_SPECS
-from comptail.data.naming import base_dataset, n_hops
+from comptail.data.naming import base_split, n_hops
 from comptail.data.paths import freq_table_path, out_path_for
 from comptail.data.templated import SCHEMAS
 from comptail.eval.io import load_results
@@ -60,7 +64,7 @@ HOP_MARKERS = ["s", "^", "D", "v"]
 
 
 def _chain_label(spec) -> str:
-    """A dataset's title fragment: its node names in chain order."""
+    """A split's title fragment: its node names in chain order."""
     return "Chain: " + " → ".join(spec.node_names)
 
 
@@ -75,14 +79,14 @@ _VARIANT_LABEL = {
 }
 
 def _graph_label(spec) -> str:
-    """A parallel dataset's title fragment: its combinator, its width, and one leg's chain."""
+    """A parallel split's title fragment: its combinator, its width, and one leg's chain."""
     legs = " | ".join(
         dict.fromkeys(" → ".join(CHAIN_SPECS[leg.pool].node_names) for leg in spec.legs)
     )
     return f"{spec.combinator.value.title()} {spec.n_legs}× ({legs})"
 
 
-DATASET_LABEL = {
+SPLIT_LABEL = {
     **{key: _chain_label(spec) for key, spec in POOL_SPECS.items()},
     **{key: _graph_label(spec) for key, spec in GRAPH_SPECS.items()},
     **{
@@ -97,81 +101,81 @@ DATASET_LABEL = {
     },
 }
 
-# The selectable datasets are whichever have been built; `--dataset all` expands to the base pools.
-DATASETS = [*TWOHOP_DATASETS, *CHAIN_DATASETS, *GRAPH_DATASETS]
+# The selectable splits are whichever have been built; `--split all` expands to the base pools.
+SPLITS = [*TWOHOP_SPLITS, *CHAIN_SPLITS, *GRAPH_SPLITS]
 
 DEFAULT_HOPS = ("acc_A (hop A)", "acc_B (hop B)")
 # The whole alphabet, since a parallel pool spans one edge per leg hop plus the combination.
 _HOP_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-# The 2-hop slot names, used only for a dataset no registry knows.
+# The 2-hop slot names, used only for a split no registry knows.
 TWOHOP_SLOTS = ("head", "bridge", "answer")
 
 
-def spec_for(dataset: str):
-    """The `ChainSpec` or `ChainSchema` behind a dataset, or None for a non-chain benchmark."""
-    return POOL_SPECS.get(base_dataset(dataset))
+def spec_for(split: str):
+    """The `ChainSpec` or `ChainSchema` behind a split, or None for a non-chain benchmark."""
+    return POOL_SPECS.get(base_split(split))
 
 
-def graph_spec_for(dataset: str):
-    """The `GraphSpec` behind a parallel dataset, or None when the slug is not one."""
-    return GRAPH_SPECS.get(base_dataset(dataset))
+def graph_spec_for(split: str):
+    """The `GraphSpec` behind a parallel split, or None when the slug is not one."""
+    return GRAPH_SPECS.get(base_split(split))
 
 
-def chain_shape(dataset: str) -> tuple[int, tuple[str, ...]]:
+def chain_shape(split: str) -> tuple[int, tuple[str, ...]]:
     """`(edges the composed question spans, one name per DESIGN slot)`, so no figure calls a 3-hop
     chain 2-hop.
 
     A parallel pool's slots are its legs rather than its nodes, matching the axis its design
     stratifies on — see "Conventions & gotchas".
     """
-    if (graph := graph_spec_for(dataset)) is not None:
-        return n_hops(dataset), tuple(f"leg{j + 1}" for j in range(graph.n_legs))
-    spec = spec_for(dataset)
+    if (graph := graph_spec_for(split)) is not None:
+        return n_hops(split), tuple(f"leg{j + 1}" for j in range(graph.n_legs))
+    spec = spec_for(split)
     if spec is None:
-        return n_hops(dataset), TWOHOP_SLOTS
+        return n_hops(split), TWOHOP_SLOTS
     return spec.n_hops, tuple(spec.node_names[: spec.n_entity_nodes])
 
 
-def answer_is_measurable(dataset: str) -> bool:
+def answer_is_measurable(split: str) -> bool:
     """Whether the composed answer carries a popularity axis, i.e. is an entity not a date
     literal.
     """
     # A comparison answers with one of its own heads, which always carries a pageview.
-    if graph_spec_for(dataset) is not None:
+    if graph_spec_for(split) is not None:
         return True
-    spec = spec_for(dataset)
+    spec = spec_for(split)
     return spec is None or not spec.terminal_literal
 
 
-def dataset_label(dataset: str) -> str:
-    """Human-readable dataset name for a title."""
-    return DATASET_LABEL.get(dataset, dataset)
+def split_label(split: str) -> str:
+    """Human-readable split name for a title."""
+    return SPLIT_LABEL.get(split, split)
 
 
-def acc_label(dataset: str) -> str:
-    """Axis/legend name for the composed question's accuracy, which is N-hop on a chain dataset."""
-    n = chain_shape(dataset)[0]
+def acc_label(split: str) -> str:
+    """Axis/legend name for the composed question's accuracy, which is N-hop on a chain split."""
+    n = chain_shape(split)[0]
     return "accuracy" if n == 1 else f"{n}-hop accuracy"
 
 
-def composed_answer_label(dataset: str) -> str:
+def composed_answer_label(split: str) -> str:
     """How to name the composed answer in prose, e.g. `3-hop answer`."""
-    n = chain_shape(dataset)[0]
+    n = chain_shape(split)[0]
     return "answer" if n == 1 else f"{n}-hop answer"
 
 
-def penalty_label(dataset: str) -> str:
+def penalty_label(split: str) -> str:
     """What the compositional penalty subtracts, which past 2 hops is the product over every hop."""
-    n = chain_shape(dataset)[0]
+    n = chain_shape(split)[0]
     return f"mean penalty = {n}hop − " + "·".join(f"acc_{_HOP_LETTERS[i]}" for i in range(n))
 
 
-def hop_labels(dataset: str) -> tuple[str, ...]:
+def hop_labels(split: str) -> tuple[str, ...]:
     """One legend label per single-hop control, naming the nodes that hop connects."""
-    if (graph := graph_spec_for(dataset)) is not None:
+    if (graph := graph_spec_for(split)) is not None:
         return _graph_hop_labels(graph)
-    spec = spec_for(dataset)
+    spec = spec_for(split)
     if spec is None:
         return DEFAULT_HOPS
     names = spec.node_names
@@ -208,21 +212,6 @@ def effort_order(backend: str) -> list[str]:
     return OPENAI_EFFORT_ORDER if backend == "openai" else VLLM_EFFORT_ORDER
 
 
-def log_bins(x: np.ndarray, n: int = 12) -> np.ndarray:
-    """`n` log-spaced bin edges spanning the nonzero range of `x`."""
-    nz = x[x > 0]
-    lo, hi = np.log10(nz.min()), np.log10(nz.max())
-    return np.logspace(lo, hi, n + 1)
-
-
-def decade_bins(x: np.ndarray) -> np.ndarray:
-    """Bin edges on the log ticks (..., 10^1, 10^2, ...) spanning the nonzero range of `x`."""
-    nz = x[x > 0]
-    lo = int(np.floor(np.log10(nz.min())))
-    hi = int(np.floor(np.log10(nz.max()))) + 1  # one past the top decade, so its items land in it
-    return np.logspace(lo, hi, hi - lo + 1)
-
-
 
 
 def _set_decade_xticks(ax: plt.Axes, bins: np.ndarray) -> None:
@@ -253,28 +242,6 @@ def _fit_decade_xlim(ax: plt.Axes, plotted_cx: Sequence[np.ndarray]) -> None:
     ax.set_xlim(cx.min() / pad, cx.max() * pad)
 
 
-def binned_rate(freq: np.ndarray, correct: np.ndarray, bins: np.ndarray):
-    """Per-bin accuracy of `correct` (0/1) against `freq`, as (centers, rate, lo, hi, n) with Wilson
-    bounds.
-    """
-    mask = freq > 0
-    freq, correct = freq[mask], correct[mask].astype(float)
-    idx = np.digitize(freq, bins) - 1
-    centers, rate, lo, hi, counts = [], [], [], [], []
-    for b in range(len(bins) - 1):
-        sel = idx == b
-        n = int(sel.sum())
-        if n == 0:
-            continue
-        p, clo, chi = wilson(int(correct[sel].sum()), n)
-        centers.append(np.sqrt(bins[b] * bins[b + 1]))  # geometric center
-        rate.append(p)
-        lo.append(clo)
-        hi.append(chi)
-        counts.append(n)
-    return (np.array(centers), np.array(rate), np.array(lo), np.array(hi), np.array(counts))
-
-
 def yerr(rate: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     """Asymmetric error-bar array for matplotlib, clamped at 0 since the shifted Wilson center can
     put
@@ -284,22 +251,22 @@ def yerr(rate: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
 
 
 def run_results_path(
-    dataset: str, model: str, effort: str | None, *, condition: str = CLOSED_BOOK
+    split: str, model: str, effort: str | None, *, condition: str = CLOSED_BOOK
 ) -> Path:
-    """Sweep-tree results path for one (dataset, model, effort), delegating to the one definition
+    """Sweep-tree results path for one (split, model, effort), delegating to the one definition
     in `config` so this never drifts from what the runners write.
     """
     # backend="vllm" only steers the flat legacy branch, which a non-None effort already rules out.
-    return out_path_for(dataset, "vllm", model, effort or "default", condition=condition)
+    return out_path_for(split, "vllm", model, effort or "default", condition=condition)
 
 
 def available_efforts(
-    dataset: str, model: str, backend: str, *, condition: str = CLOSED_BOOK
+    split: str, model: str, backend: str, *, condition: str = CLOSED_BOOK
 ) -> list[str]:
     """Effort levels (in ladder order) that have a frozen results file."""
     out = []
     for effort in effort_order(backend):
-        path = run_results_path(dataset, model, effort, condition=condition)
+        path = run_results_path(split, model, effort, condition=condition)
         if not path.exists():
             print(f"skip {effort}: {path.name} not found")
         elif path.stat().st_size == 0:
@@ -319,12 +286,12 @@ def models_tag(model: str | Sequence[str]) -> str:
 
 
 def figure_dir(
-    dataset: str, model: str | Sequence[str] | None = None, condition: str | None = None
+    split: str, model: str | Sequence[str] | None = None, condition: str | None = None
 ) -> Path:
     """Where a figure lives — `figures/{n}-hop/{pool}/{model}/{condition}/`, each segment dropped
     from the right when the figure does not read one, so scope reads off depth.
     """
-    out = FIGURES_DIR / f"{chain_shape(dataset)[0]}-hop" / base_dataset(dataset)
+    out = FIGURES_DIR / f"{chain_shape(split)[0]}-hop" / base_split(split)
     if model is None:
         return out
     out = out / models_tag(model)
@@ -332,10 +299,10 @@ def figure_dir(
 
 
 def _save(
-    fig, dataset: str, name: str, *, model: str | Sequence[str] | None = None,
+    fig, split: str, name: str, *, model: str | Sequence[str] | None = None,
     condition: str | None = None, tight_bbox: bool = False,
 ) -> Path:
-    out = figure_dir(dataset, model, condition) / name
+    out = figure_dir(split, model, condition) / name
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, **({"bbox_inches": "tight"} if tight_bbox else {}))
     plt.close(fig)
@@ -347,16 +314,16 @@ def _save(
 # H1/H2 — accuracy & penalty vs answer popularity (the pageview axis).
 # ---------------------------------------------------------------------------
 def plot_acc_vs_popularity(
-    dataset: str, model: str | None = None, effort: str | None = None
+    split: str, model: str | None = None, effort: str | None = None
 ) -> Path:
     """Binned composed-question accuracy (every single hop overlaid) and mean compositional penalty
     vs the answer entity's Wikipedia pageviews, reading one run from the sweep tree when `model` is
     given.
     """
-    path = run_results_path(dataset, model, effort) if model else None
+    path = run_results_path(split, model, effort) if model else None
     if path is not None and not path.exists():
         raise SystemExit(f"no results at {path}")
-    df = load_merged(dataset, results_path=path)
+    df = load_merged(split, results_path=path)
     pop_col = "pv_answer" if "pv_answer" in df.columns else "f_answer"
     pop = df[pop_col].to_numpy(float)
     bins = log_bins(pop, n=12)
@@ -366,8 +333,8 @@ def plot_acc_vs_popularity(
     )
 
     # --- top: accuracies -----------------------------------------------------
-    labels = hop_labels(dataset)
-    series = [(acc_label(dataset), df.correct_full.to_numpy(bool), COL_ANSWER, "o", "-")]
+    labels = hop_labels(split)
+    series = [(acc_label(split), df.correct_full.to_numpy(bool), COL_ANSWER, "o", "-")]
     series += [
         (labels[i], correct, HOP_COLORS[i % len(HOP_COLORS)],
          HOP_MARKERS[i % len(HOP_MARKERS)], "--")
@@ -383,7 +350,7 @@ def plot_acc_vs_popularity(
     ax.set_ylim(0, 1)
     run = f"\n{model} — reasoning effort: {effort or 'default'}" if model else ""
     ax.set_title(
-        f"{dataset_label(dataset)}: accuracy vs answer popularity "
+        f"{split_label(split)}: accuracy vs answer popularity "
         f"(n={len(df)}){run}"
     )
     ax.legend()
@@ -391,7 +358,7 @@ def plot_acc_vs_popularity(
     # --- bottom: mean penalty per bin ---------------------------------------
     cx, pen, plo, phi, n = binned_rate(pop, df.penalty.to_numpy(float), bins)
     ax2.errorbar(cx, pen, yerr=yerr(pen, plo, phi), color=COL_LONGTAIL, marker="D",
-                 capsize=2, linewidth=1.5, label=penalty_label(dataset))
+                 capsize=2, linewidth=1.5, label=penalty_label(split))
     ax2.axhline(0, color="0.6", linewidth=0.8)
     ax2.set_ylabel("penalty")
     ax2.set_xlabel("answer Wikipedia pageviews (log scale)")
@@ -401,7 +368,7 @@ def plot_acc_vs_popularity(
     fig.tight_layout()
     suffix = f"__{model_tag(model)}__{effort or 'default'}" if model else ""
     return _save(
-        fig, dataset, f"acc_vs_popularity_{dataset}{suffix}.png",
+        fig, split, f"acc_vs_popularity_{split}{suffix}.png",
         model=model, condition=CLOSED_BOOK if model else None,
     )
 
@@ -409,16 +376,16 @@ def plot_acc_vs_popularity(
 # ---------------------------------------------------------------------------
 # H1 — accuracy vs f_answer over log bins.
 # ---------------------------------------------------------------------------
-def plot_acc_vs_fanswer(dataset: str) -> Path:
+def plot_acc_vs_fanswer(split: str) -> Path:
     """Binned composed-question accuracy (every single hop overlaid) vs the answer's corpus
     frequency, with p25/p75 axvlines marking the long-tail and dense cutoffs.
     """
-    df = load_merged(dataset)
+    df = load_merged(split)
     f = df.f_answer.to_numpy(float)
     bins = log_bins(f, n=12)
 
-    labels = hop_labels(dataset)
-    series = [(acc_label(dataset), df.correct_full.to_numpy(bool), COL_ANSWER, "o", "-")]
+    labels = hop_labels(split)
+    series = [(acc_label(split), df.correct_full.to_numpy(bool), COL_ANSWER, "o", "-")]
     series += [
         (labels[i], correct, HOP_COLORS[i % len(HOP_COLORS)],
          HOP_MARKERS[i % len(HOP_MARKERS)], "--")
@@ -444,21 +411,21 @@ def plot_acc_vs_fanswer(dataset: str) -> Path:
     ax.set_ylabel("accuracy")
     ax.set_ylim(0, 1)
     ax.set_title(
-        f"{dataset_label(dataset)}: accuracy vs answer frequency (n={len(df)})"
+        f"{split_label(split)}: accuracy vs answer frequency (n={len(df)})"
     )
     ax.legend()
     fig.tight_layout()
-    return _save(fig, dataset, f"acc_vs_fanswer_{dataset}.png")
+    return _save(fig, split, f"acc_vs_fanswer_{split}.png")
 
 
 # ---------------------------------------------------------------------------
 # H1 — composed-question accuracy against each frequency axis, on a shared y.
 # ---------------------------------------------------------------------------
-def plot_acc_vs_freq_3panel(dataset: str) -> Path:
+def plot_acc_vs_freq_3panel(split: str) -> Path:
     """The same binned composed-question accuracy against each of f_head / f_bridge / f_answer on a
     shared y-axis, so the slopes are directly comparable.
     """
-    df = load_merged(dataset)
+    df = load_merged(split)
     correct = df.correct_full.to_numpy(bool)
     cols = ["f_head", "f_bridge", "f_answer"]
 
@@ -471,16 +438,16 @@ def plot_acc_vs_freq_3panel(dataset: str) -> Path:
                     marker="o", capsize=2, linewidth=1.5)
         ax.set_xscale("log")
         ax.set_xlabel(f"{col} (log scale)")
-        ax.set_title(f"{acc_label(dataset)} vs {col}")
+        ax.set_title(f"{acc_label(split)} vs {col}")
         ax.set_ylim(0, 1)
-    axes[0].set_ylabel(acc_label(dataset))
+    axes[0].set_ylabel(acc_label(split))
 
     fig.suptitle(
-        f"{dataset_label(dataset)}: {acc_label(dataset)} across the three "
+        f"{split_label(split)}: {acc_label(split)} across the three "
         f"frequency axes (n={len(df)})"
     )
     fig.tight_layout()
-    return _save(fig, dataset, f"acc_vs_freq_3panel_{dataset}.png", tight_bbox=True)
+    return _save(fig, split, f"acc_vs_freq_3panel_{split}.png", tight_bbox=True)
 
 
 # ---------------------------------------------------------------------------
@@ -527,11 +494,11 @@ def _heatmap_panel(ax, xf, yf, correct, xlabel, ylabel, n_bins=6):
     return im
 
 
-def plot_acc_heatmap(dataset: str) -> Path:
+def plot_acc_heatmap(split: str) -> Path:
     """Isolate the f_answer effect at fixed other-hop frequency, binning accuracy over
     f_bridge x f_answer (left) and f_head x f_answer (right).
     """
-    df = load_merged(dataset)
+    df = load_merged(split)
     correct = df.correct_full.to_numpy(bool)
     fa = df.f_answer.to_numpy(float)
 
@@ -540,16 +507,16 @@ def plot_acc_heatmap(dataset: str) -> Path:
                         "f_bridge (log scale)", "f_answer (log scale)")
     _heatmap_panel(axes[1], df.f_head.to_numpy(float), fa, correct,
                    "f_head (log scale)", "f_answer (log scale)")
-    axes[0].set_title(f"{acc_label(dataset)} over f_bridge × f_answer")
-    axes[1].set_title(f"{acc_label(dataset)} over f_head × f_answer")
+    axes[0].set_title(f"{acc_label(split)} over f_bridge × f_answer")
+    axes[1].set_title(f"{acc_label(split)} over f_head × f_answer")
 
     cbar = fig.colorbar(im, ax=axes, shrink=0.85, pad=0.02)
-    cbar.set_label(acc_label(dataset))
+    cbar.set_label(acc_label(split))
     fig.suptitle(
-        f"{dataset_label(dataset)}: f_answer effect on accuracy at fixed "
+        f"{split_label(split)}: f_answer effect on accuracy at fixed "
         f"other-hop frequency (n={len(df)}, cells with n<{HEATMAP_MIN_COUNT} blank)"
     )
-    return _save(fig, dataset, f"acc_heatmap_{dataset}.png", tight_bbox=True)
+    return _save(fig, split, f"acc_heatmap_{split}.png", tight_bbox=True)
 
 
 # ---------------------------------------------------------------------------
@@ -563,15 +530,15 @@ _PV_ROLE = {
 }
 
 
-def plot_freq_hist(dataset: str, cols: int = 4) -> Path:
+def plot_freq_hist(split: str, cols: int = 4) -> Path:
     """Log-x pageview histograms, one small multiple per chain node plus the `pv_geomean` axis the
     study actually regresses on, wrapped into a grid rather than one very wide strip.
     """
     from comptail.freq.pvtable import geomean_freq
 
-    df = pd.read_csv(freq_table_path(dataset))
+    df = pd.read_csv(freq_table_path(split))
     axes_cols = node_axes(df) or _PV_COLS
-    names = chain_shape(dataset)[1]
+    names = chain_shape(split)[1]
     roles = dict(zip(axes_cols, names, strict=False)) if node_axes(df) else _PV_ROLE
     panels = [*axes_cols, "pv_geomean"]
     df = df.assign(pv_geomean=geomean_freq(df))
@@ -622,25 +589,25 @@ def plot_freq_hist(dataset: str, cols: int = 4) -> Path:
         flat[r * cols].set_ylabel("items", fontsize=8)
 
     fig.suptitle(
-        f"{dataset_label(dataset)} — pageviews per chain node (n={len(df):,} items)", fontsize=11
+        f"{split_label(split)} — pageviews per chain node (n={len(df):,} items)", fontsize=11
     )
     fig.tight_layout()
-    return _save(fig, dataset, f"freq_hist_{dataset}.png")
+    return _save(fig, split, f"freq_hist_{split}.png")
 
 
-def plot_freq_hist_compare(dataset: str) -> Path:
+def plot_freq_hist_compare(split: str) -> Path:
     """Side-by-side log-histograms of each measurable node's *pageviews*, with the factorial's
     quartile cuts drawn where the design splits tail from dense.
     """
     from comptail.analysis.stratification import DENSE_Q, TAIL_Q, quantile_bounds
 
-    raw = pd.read_csv(freq_table_path(dataset))
+    raw = pd.read_csv(freq_table_path(split))
     df = add_canonical_axes(raw)
     # A parallel table splits by leg and an N-hop one by node, so plot whichever the design uses
     # rather than the 2-hop mirror.
     shaped = leg_axes(raw) or node_axes(raw)
     cols = shaped or _PV_COLS
-    roles = dict(zip(cols, chain_shape(dataset)[1], strict=False)) if shaped else _PV_ROLE
+    roles = dict(zip(cols, chain_shape(split)[1], strict=False)) if shaped else _PV_ROLE
     colors = [HOP_COLORS[i % len(HOP_COLORS)] for i in range(len(cols))]
     if cols == _PV_COLS:
         colors = [COL_HEAD, COL_BRIDGE, COL_ANSWER]
@@ -675,14 +642,14 @@ def plot_freq_hist_compare(dataset: str) -> Path:
         ax.set_title(f"{roles.get(col, col)}\n(median={median:,.0f}, {n_zero} zero excluded)")
 
     fig.suptitle(
-        f"{dataset_label(dataset)}: pageviews per chain node (n={len(df)}); "
+        f"{split_label(split)}: pageviews per chain node (n={len(df)}); "
         f"dashed = the factorial's tail/dense cut at p{TAIL_Q * 100:.0f}"
     )
     fig.tight_layout()
-    return _save(fig, dataset, f"freq_hist_compare_{dataset}.png")
+    return _save(fig, split, f"freq_hist_compare_{split}.png")
 
 
-def plot_cell_occupancy(dataset: str) -> Path:
+def plot_cell_occupancy(split: str) -> Path:
     """How many pool items land in each factorial cell, against the balanced design the smallest
     cell allows and the floor below which `stratify` refuses to write one.
     """
@@ -695,14 +662,14 @@ def plot_cell_occupancy(dataset: str) -> Path:
         scenario_counts,
     )
 
-    pool = pd.read_csv(freq_table_path(dataset))
+    pool = pd.read_csv(freq_table_path(split))
     axes = axes_for(pool)
     tagged = assign_scenarios(pool, axes=axes)
     design = tagged[in_design(tagged)]
     counts = scenario_counts(design, axes)
     codes = all_scenarios(axes)
     per_cell = min(counts.values())
-    slots = factorial_slots(dataset, codes[0])
+    slots = factorial_slots(split, codes[0])
 
     fig, ax = plt.subplots(figsize=(9, 5.2))
     heights = [counts[c] for c in codes]
@@ -724,7 +691,7 @@ def plot_cell_occupancy(dataset: str) -> Path:
     # Keep the floor on the canvas even when no cell reaches it, since that is the whole verdict.
     ax.set_ylim(0, max(max(heights) * 1.16, MIN_CELL * 1.12))
     ax.set_title(
-        f"{dataset_label(dataset)} — factorial cell occupancy\n"
+        f"{split_label(split)} — factorial cell occupancy\n"
         f"pool n={len(pool):,};  {len(design):,} ({len(design) / len(pool):.1%}) take a level on "
         f"all {len(axes)} axes"
     )
@@ -732,7 +699,7 @@ def plot_cell_occupancy(dataset: str) -> Path:
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="upper center", fontsize=9)
     fig.tight_layout()
-    out = _save(fig, dataset, f"cell_occupancy_{dataset}.png")
+    out = _save(fig, split, f"cell_occupancy_{split}.png")
     print("  " + "  ".join(f"{c}={counts[c]}" for c in codes))
     return out
 
@@ -758,13 +725,13 @@ def _effort_shades(backend: str) -> dict[str, tuple]:
 
 
 def plot_acc_vs_reasoning_bar(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm", *,
+    split: str, model: str, efforts: list[str], backend: str = "vllm", *,
     condition: str = CLOSED_BOOK,
 ) -> Path:
     """Mean composed-question accuracy at each effort level, as a bar chart with Wilson 95% CIs."""
     rates, los, his, ns = [], [], [], []
     for effort in efforts:
-        results = load_results(run_results_path(dataset, model, effort, condition=condition))
+        results = load_results(run_results_path(split, model, effort, condition=condition))
         n = len(results)
         k = sum(r.correct_full for r in results)
         p, lo, hi = wilson(k, n)
@@ -791,18 +758,18 @@ def plot_acc_vs_reasoning_bar(
     ax.set_xticks(list(x))
     ax.set_xticklabels(efforts)
     ax.set_xlabel(f"reasoning effort  ({_budget_axis_label(backend)} →)")
-    ax.set_ylabel(acc_label(dataset))
+    ax.set_ylabel(acc_label(split))
     ax.set_ylim(0, min(1.0, max(his) + 0.12))
     ax.set_title(
-        f"{model} — {acc_label(dataset)} vs reasoning effort{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (n={ns[0]})"
+        f"{model} — {acc_label(split)} vs reasoning effort{_condition_label(condition)}\n"
+        f"{split_label(split)}  (n={ns[0]})"
     )
     ax.grid(axis="y", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
 
     out = _save(
-        fig, dataset, f"acc_vs_reasoning_{_figure_tag(condition)}{dataset}__{model_tag(model)}.png",
+        fig, split, f"acc_vs_reasoning_{_figure_tag(condition)}{split}__{model_tag(model)}.png",
         model=model, condition=condition,
     )
     print("  " + "  ".join(
@@ -812,11 +779,11 @@ def plot_acc_vs_reasoning_bar(
 
 
 def plot_acc_vs_popularity_by_reasoning(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm", *,
+    split: str, model: str, efforts: list[str], backend: str = "vllm", *,
     condition: str = CLOSED_BOOK,
 ) -> Path:
     """Composed-question accuracy vs answer popularity, one line per effort level."""
-    freq = add_canonical_axes(pd.read_csv(freq_table_path(dataset)))
+    freq = add_canonical_axes(pd.read_csv(freq_table_path(split)))
     pop_col = "pv_answer" if "pv_answer" in freq.columns else "f_answer"
     freq = freq[["item_id", pop_col]]
 
@@ -827,7 +794,7 @@ def plot_acc_vs_popularity_by_reasoning(
     fig, ax = plt.subplots(figsize=(10, 6))
     n_items = None
     for effort in efforts:
-        path = run_results_path(dataset, model, effort, condition=condition)
+        path = run_results_path(split, model, effort, condition=condition)
         res = pd.read_json(path, lines=True)
         m = freq.merge(res[["item_id", "correct_full"]], on="item_id", how="inner")
         n_items = len(m)
@@ -846,19 +813,19 @@ def plot_acc_vs_popularity_by_reasoning(
     ax.set_xscale("log")
     ax.set_ylim(0, 1)
     ax.set_xlabel("answer Wikipedia pageviews (log scale)")
-    ax.set_ylabel(acc_label(dataset))
+    ax.set_ylabel(acc_label(split))
     ax.set_title(
-        f"{model} — {acc_label(dataset)} vs answer popularity, by reasoning effort"
+        f"{model} — {acc_label(split)} vs answer popularity, by reasoning effort"
         f"{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (n={n_items})"
+        f"{split_label(split)}  (n={n_items})"
     )
     ax.grid(True, which="major", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(title="reasoning effort", frameon=False)
     fig.tight_layout()
     return _save(
-        fig, dataset,
-        f"acc_vs_popularity_reasoning_{_figure_tag(condition)}{dataset}"
+        fig, split,
+        f"acc_vs_popularity_reasoning_{_figure_tag(condition)}{split}"
         f"__{model_tag(model)}.png",
         model=model, condition=condition,
     )
@@ -868,18 +835,18 @@ def plot_acc_vs_popularity_by_reasoning(
 _MODEL_STYLES = ["-", "--", ":", "-."]
 
 
-def geomean_axis(dataset: str) -> tuple[pd.DataFrame, list[str]]:
+def geomean_axis(split: str) -> tuple[pd.DataFrame, list[str]]:
     """A pool's `pv_geomean` axis beside its item ids, plus the node columns it averages over."""
-    freq = pd.read_csv(freq_table_path(dataset))
+    freq = pd.read_csv(freq_table_path(split))
     return freq[["item_id"]].assign(pv_geomean=geomean_freq(freq)), path_axes(freq)
 
 
 def _geomean_curve(
-    freq: pd.DataFrame, dataset: str, model: str, effort: str, bins: np.ndarray, *,
+    freq: pd.DataFrame, split: str, model: str, effort: str, bins: np.ndarray, *,
     condition: str, min_bin: int,
 ):
     """One binned accuracy curve over `pv_geomean`, as (centers, rate, lo, hi, items joined)."""
-    path = run_results_path(dataset, model, effort, condition=condition)
+    path = run_results_path(split, model, effort, condition=condition)
     res = pd.read_json(path, lines=True)
     m = freq.merge(res[["item_id", "correct_full"]], on="item_id", how="inner")
     cx, rate, lo, hi, n = binned_rate(
@@ -891,13 +858,13 @@ def _geomean_curve(
 
 
 def plot_acc_vs_geomean_by_reasoning(
-    dataset: str, models: Sequence[str], efforts_by_model: dict[str, list[str]],
+    split: str, models: Sequence[str], efforts_by_model: dict[str, list[str]],
     backend: str = "vllm", *, condition: str = CLOSED_BOOK, min_bin: int = 10,
 ) -> Path:
     """Composed-question accuracy vs the geometric mean of the chain's node pageviews, one line per
     (model, effort level).
     """
-    freq, axes = geomean_axis(dataset)
+    freq, axes = geomean_axis(split)
 
     # Shared decade bins over the whole pool so every curve is comparable bin-for-bin.
     bins = decade_bins(freq.pv_geomean.to_numpy(float))
@@ -910,7 +877,7 @@ def plot_acc_vs_geomean_by_reasoning(
         style = _MODEL_STYLES[m_i % len(_MODEL_STYLES)]
         for effort in efforts_by_model[model]:
             cx, rate, lo, hi, n_items = _geomean_curve(
-                freq, dataset, model, effort, bins, condition=condition, min_bin=min_bin
+                freq, split, model, effort, bins, condition=condition, min_bin=min_bin
             )
             counts.append(n_items)
             plotted_cx.append(cx)
@@ -926,12 +893,12 @@ def plot_acc_vs_geomean_by_reasoning(
     ax.set_xlabel(
         f"geometric mean pageviews over the {len(axes)} chain nodes (log scale, one bin per decade)"
     )
-    ax.set_ylabel(acc_label(dataset))
+    ax.set_ylabel(acc_label(split))
     title_model = models[0] if len(models) == 1 else f"{len(models)} models"
     ax.set_title(
-        f"{title_model} — {acc_label(dataset)} vs chain-mean popularity, by reasoning effort"
+        f"{title_model} — {acc_label(split)} vs chain-mean popularity, by reasoning effort"
         f"{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (n={min(counts)}-{max(counts)})"
+        f"{split_label(split)}  (n={min(counts)}-{max(counts)})"
     )
     ax.grid(True, which="major", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
@@ -942,12 +909,12 @@ def plot_acc_vs_geomean_by_reasoning(
     fig.tight_layout()
     tag = models_tag(models)
     return _save(
-        fig, dataset, f"acc_vs_geomean_reasoning_{_figure_tag(condition)}{dataset}__{tag}.png",
+        fig, split, f"acc_vs_geomean_reasoning_{_figure_tag(condition)}{split}__{tag}.png",
         model=models, condition=condition,
     )
 
 
-def grouped_measures(dataset: str, n_hops: int) -> list[tuple[str, str, str]]:
+def grouped_measures(split: str, n_hops: int) -> list[tuple[str, str, str]]:
     """One `(key, label, color)` per single-hop control plus the composition, so an N-hop chain
     shows every hop rather than the 2-hop projection.
     """
@@ -956,7 +923,7 @@ def grouped_measures(dataset: str, n_hops: int) -> list[tuple[str, str, str]]:
          HOP_COLORS[i % len(HOP_COLORS)])
         for i in range(n_hops)
     ]
-    return [*measures, ("full", acc_label(dataset), COL_ANSWER)]
+    return [*measures, ("full", acc_label(split), COL_ANSWER)]
 
 
 def _measure_value(result, key: str) -> bool:
@@ -965,17 +932,17 @@ def _measure_value(result, key: str) -> bool:
 
 
 def plot_grouped_acc_reasoning(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm", *,
+    split: str, model: str, efforts: list[str], backend: str = "vllm", *,
     condition: str = CLOSED_BOOK,
 ) -> Path:
     """Grouped bars of every single-hop accuracy and the composed one across the reasoning ladder,
     each with a Wilson 95% CI.
     """
     per_effort = [
-        load_results(run_results_path(dataset, model, effort, condition=condition))
+        load_results(run_results_path(split, model, effort, condition=condition))
         for effort in efforts
     ]
-    measures = grouped_measures(dataset, len(per_effort[0][0].correct_hops))
+    measures = grouped_measures(split, len(per_effort[0][0].correct_hops))
     # rates[key][effort_idx] -> (p, lo, hi); n is shared per effort.
     rates: dict[str, list[tuple[float, float, float]]] = {k: [] for k, _, _ in measures}
     ns: list[int] = []
@@ -1014,9 +981,9 @@ def plot_grouped_acc_reasoning(
     ax.set_ylabel("accuracy")
     ax.set_ylim(0, 1.0)
     ax.set_title(
-        f"{model} — single-hop vs {acc_label(dataset)} across the reasoning ladder"
+        f"{model} — single-hop vs {acc_label(split)} across the reasoning ladder"
         f"{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (n={ns[0]})"
+        f"{split_label(split)}  (n={ns[0]})"
     )
     ax.grid(axis="y", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
@@ -1024,8 +991,8 @@ def plot_grouped_acc_reasoning(
     fig.tight_layout()
 
     out = _save(
-        fig, dataset,
-        f"grouped_acc_reasoning_{_figure_tag(condition)}{dataset}__{model_tag(model)}.png",
+        fig, split,
+        f"grouped_acc_reasoning_{_figure_tag(condition)}{split}__{model_tag(model)}.png",
         model=model, condition=condition, tight_bbox=True,
     )
     for idx, (e, n) in enumerate(zip(efforts, ns, strict=True)):
@@ -1039,7 +1006,7 @@ def plot_grouped_acc_reasoning(
 def plot_token_hist(
     tokens_by_effort: dict[str, list[int]],
     budgets: dict[str, int],
-    dataset: str,
+    split: str,
     model: str,
     which: str = FULL_HOP,
     condition: str = CLOSED_BOOK,
@@ -1067,20 +1034,20 @@ def plot_token_hist(
     ax.set_xscale("log")
     # The budget charges for trace tokens only, so plotting the total would miss the cap it marks.
     ax.set_xlabel(
-        f"thinking tokens on the {composed_answer_label(dataset)}  "
+        f"thinking tokens on the {composed_answer_label(split)}  "
         "(dotted line = effort budget)"
     )
     ax.set_ylabel("number of items")
     ax.set_title(
         f"{model} — how much thinking is actually spent per effort level\n"
-        f"{dataset_label(dataset)}  (hop: {which})"
+        f"{split_label(split)}  (hop: {which})"
     )
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(title="reasoning effort", frameon=False)
     fig.tight_layout()
     # Tag the filename with the model so a sweep on another model doesn't overwrite it.
     return _save(
-        fig, dataset, f"trace_tokens_{_figure_tag(condition)}{dataset}__{model_tag(model)}.png",
+        fig, split, f"trace_tokens_{_figure_tag(condition)}{split}__{model_tag(model)}.png",
         model=model, condition=condition,
     )
 
@@ -1092,11 +1059,11 @@ def plot_token_hist(
 SLOTS = TWOHOP_SLOTS
 
 
-def factorial_slots(dataset: str, code: str) -> tuple[str, ...]:
+def factorial_slots(split: str, code: str) -> tuple[str, ...]:
     """The scenario code's slot names, falling back to positional ones if the chain disagrees on how
     many nodes the stratification measured.
     """
-    slots = chain_shape(dataset)[1]
+    slots = chain_shape(split)[1]
     return slots if len(slots) == len(code) else tuple(f"slot{i}" for i in range(len(code)))
 
 
@@ -1117,16 +1084,16 @@ def scenario_flags(scenario: pd.Series, slots: Sequence[str] = SLOTS) -> pd.Data
 
 
 def load_factorial(
-    dataset: str, model: str, efforts: list[str], *, condition: str = CLOSED_BOOK
+    split: str, model: str, efforts: list[str], *, condition: str = CLOSED_BOOK
 ) -> pd.DataFrame:
     """Tidy frame over the whole sweep — one row per (item, effort), carrying `scenario`, the slot
     flags, and correctness.
     """
-    freq = pd.read_csv(freq_table_path(dataset))[["item_id", "scenario"]]
+    freq = pd.read_csv(freq_table_path(split))[["item_id", "scenario"]]
     frames = []
     for effort in efforts:
         res = pd.read_json(
-            run_results_path(dataset, model, effort, condition=condition), lines=True
+            run_results_path(split, model, effort, condition=condition), lines=True
         )
         # `correct_hops` rides along so a per-hop panel reads every hop, not a 2-hop projection.
         res = res[["item_id", "correct_full", "correct_hops", "correct_prefixes"]].copy()
@@ -1134,8 +1101,8 @@ def load_factorial(
         frames.append(res)
     df = pd.concat(frames, ignore_index=True).merge(freq, on="item_id", how="inner")
     if df.empty:
-        raise ValueError(f"no overlap between {freq_table_path(dataset).name} and the results")
-    return df.join(scenario_flags(df.scenario, factorial_slots(dataset, df.scenario.iloc[0])))
+        raise ValueError(f"no overlap between {freq_table_path(split).name} and the results")
+    return df.join(scenario_flags(df.scenario, factorial_slots(split, df.scenario.iloc[0])))
 
 
 # The long-tail count orders the eight scenarios almost perfectly, so it — not "which
@@ -1160,14 +1127,14 @@ def _declutter(values: list[float], min_gap: float) -> list[float]:
 
 
 def plot_factorial_grid(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm",
+    split: str, model: str, efforts: list[str], backend: str = "vllm",
     *, condition: str = CLOSED_BOOK,
 ) -> Path:
     """Fig 1 — every scenario across the effort ladder in one panel, colored by how many of the
     chain's slots are rare.
     """
-    df = load_factorial(dataset, model, efforts, condition=condition)
-    slots = factorial_slots(dataset, df.scenario.iloc[0])
+    df = load_factorial(split, model, efforts, condition=condition)
+    slots = factorial_slots(split, df.scenario.iloc[0])
     df = df.assign(ntail=df[list(slots)].sum(axis=1))
     x = np.arange(len(efforts))
 
@@ -1202,7 +1169,7 @@ def plot_factorial_grid(
     # The high-prior-guessing story below is a closed-book reading of a stratified ANSWER slot, so
     # skip it on a chain whose last stratified node is a bridge rather than the answer.
     mark_none = (condition == CLOSED_BOOK and efforts[0] == "none"
-                 and answer_is_measurable(dataset))
+                 and answer_is_measurable(split))
     if mark_none:
         ax.axvspan(-0.35, 0.35, color="#F0F0F0", zorder=0)
 
@@ -1218,13 +1185,13 @@ def plot_factorial_grid(
     ax.set_xlim(-0.45, len(efforts) - 0.55)
     ax.set_ylim(0, None)
     ax.set_xlabel(f"reasoning effort  ({_budget_axis_label(backend)} \u2192)")
-    ax.set_ylabel(acc_label(dataset))
+    ax.set_ylabel(acc_label(split))
     # Report the smallest cell rather than the mean, so a part-written rung can't inflate it.
     n_cell = int(df.groupby(["effort", "scenario"]).size().min())
     ax.set_title(
-        f"{model} \u2014 {acc_label(dataset)} over the dense/long-tail factorial"
+        f"{model} \u2014 {acc_label(split)} over the dense/long-tail factorial"
         f"{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (n\u2265{n_cell} per cell)"
+        f"{split_label(split)}  (n\u2265{n_cell} per cell)"
     )
     ax.grid(axis="y", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
@@ -1242,7 +1209,7 @@ def plot_factorial_grid(
             fontsize=8, color="#666666",
         )
     return _save(
-        fig, dataset, f"factorial_grid_{_figure_tag(condition)}{dataset}__{model_tag(model)}.png",
+        fig, split, f"factorial_grid_{_figure_tag(condition)}{split}__{model_tag(model)}.png",
         model=model, condition=condition,
     )
 
@@ -1252,14 +1219,14 @@ def _logit(p: float) -> float:
 
 
 def plot_factorial_main_effects(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm",
+    split: str, model: str, efforts: list[str], backend: str = "vllm",
     *, condition: str = CLOSED_BOOK,
 ) -> Path:
     """Fig 2 — the factorial collapsed to the per-effort log-odds cost of making each slot long-
     tail, marginalised over the others.
     """
-    df = load_factorial(dataset, model, efforts, condition=condition)
-    slots = factorial_slots(dataset, df.scenario.iloc[0])
+    df = load_factorial(split, model, efforts, condition=condition)
+    slots = factorial_slots(split, df.scenario.iloc[0])
     x = np.arange(len(efforts))
 
     fig, ax = plt.subplots(figsize=(8, 5.5))
@@ -1292,19 +1259,19 @@ def plot_factorial_main_effects(
     ax.set_xlabel(f"reasoning effort  ({_budget_axis_label(backend)} →)")
     ax.set_ylabel("log-odds cost of a long-tail slot\n(higher = rareness hurts more)")
     ax.set_xlim(-0.2, len(efforts) - 0.55)
-    n_hops = chain_shape(dataset)[0]
+    n_hops = chain_shape(split)[0]
     ax.set_title(
         f"{model} — which slot's rareness drives {n_hops}-hop failure?"
         f"{_condition_label(condition)}\n"
-        f"{dataset_label(dataset)}  (main effects, 2^{len(slots)} factorial)"
+        f"{split_label(split)}  (main effects, 2^{len(slots)} factorial)"
     )
     ax.grid(axis="y", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="lower right")
     fig.tight_layout()
     return _save(
-        fig, dataset,
-        f"factorial_main_effects_{_figure_tag(condition)}{dataset}__{model_tag(model)}.png",
+        fig, split,
+        f"factorial_main_effects_{_figure_tag(condition)}{split}__{model_tag(model)}.png",
         model=model, condition=condition,
     )
 
@@ -1317,11 +1284,11 @@ def plot_factorial_main_effects(
 COMPARE_SCENARIOS = ("ddd", "ddt", "dtt", "ttt")
 
 
-def compare_scenarios(dataset: str) -> tuple[str, ...]:
+def compare_scenarios(split: str) -> tuple[str, ...]:
     """The nested dense->tail ladder at this pool's slot count, since a parallel or 4-node pool
     has more or fewer slots than the three the 2-hop ladder assumed.
     """
-    n = len(chain_shape(dataset)[1])
+    n = len(chain_shape(split)[1])
     if not n:
         return COMPARE_SCENARIOS
     return tuple("d" * (n - k) + "t" * k for k in range(n + 1))
@@ -1332,20 +1299,17 @@ CLOSED_RAMP = ["#DB6D68", "#B63A38", "#882222", "#54080F"]
 OPEN_RAMP = NTAIL_COLORS
 CONDITION_RAMP = {CLOSED_BOOK: CLOSED_RAMP, OPEN_BOOK: OPEN_RAMP}
 
-# Redundant shape encoding, so the condition survives greyscale printing and colour-blind vision.
-CONDITION_MARKER = {CLOSED_BOOK: "o", OPEN_BOOK: "s"}
-
 CONDITION_TITLE = {CLOSED_BOOK: "closed-book", OPEN_BOOK: "open-book (+ web search)"}
 
 
-def load_condition_pair(dataset: str, model: str, efforts: list[str]) -> pd.DataFrame:
+def load_condition_pair(split: str, model: str, efforts: list[str]) -> pd.DataFrame:
     """Both retrieval ladders in one frame, restricted to the nested dense->tail scenarios."""
     frames = [
-        load_factorial(dataset, model, efforts, condition=cond).assign(condition=cond)
+        load_factorial(split, model, efforts, condition=cond).assign(condition=cond)
         for cond in (CLOSED_BOOK, OPEN_BOOK)
     ]
     df = pd.concat(frames, ignore_index=True)
-    return df[df.scenario.isin(compare_scenarios(dataset))].copy()
+    return df[df.scenario.isin(compare_scenarios(split))].copy()
 
 
 def _ramp_step(n_tail: int, n_slots: int, ramp: list[str]) -> str:
@@ -1363,10 +1327,10 @@ def _errbars(spans: list[tuple[float, float]]) -> np.ndarray:
 
 
 def plot_factorial_condition_compare(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm",
+    split: str, model: str, efforts: list[str], backend: str = "vllm",
 ) -> Path:
     """Fig 3 — the nested dense->tail ladder in both retrieval conditions on one axis."""
-    df = load_condition_pair(dataset, model, efforts)
+    df = load_condition_pair(split, model, efforts)
     x = np.arange(len(efforts))
     fig, ax_lvl = plt.subplots(figsize=(9, 6.5))
 
@@ -1377,8 +1341,8 @@ def plot_factorial_condition_compare(
         ]
         return int(cell.correct_full.sum()), len(cell)
 
-    scenarios = compare_scenarios(dataset)
-    n_slots = len(chain_shape(dataset)[1])
+    scenarios = compare_scenarios(split)
+    n_slots = len(chain_shape(split)[1])
     ends: list[tuple[float, str, str]] = []
     for condition in (CLOSED_BOOK, OPEN_BOOK):
         ramp = CONDITION_RAMP[condition]
@@ -1419,7 +1383,7 @@ def plot_factorial_condition_compare(
         title="condition  (darker = more rare slots)", title_fontsize=9,
     )
     ax_lvl.set_ylim(0, 1.06)
-    ax_lvl.set_ylabel(acc_label(dataset))
+    ax_lvl.set_ylabel(acc_label(split))
     ax_lvl.set_xticks(x)
     ax_lvl.set_xticklabels(efforts)
     ax_lvl.set_xlim(-0.45, len(efforts) - 0.55)
@@ -1430,36 +1394,29 @@ def plot_factorial_condition_compare(
     n_cell = int(df.groupby(["condition", "effort", "scenario"]).size().min())
     ax_lvl.set_title(
         f"{model} — closed-book vs open-book over the nested dense/long-tail ladder\n"
-        f"{dataset_label(dataset)}  (n≥{n_cell} per cell)"
+        f"{split_label(split)}  (n≥{n_cell} per cell)"
     )
     fig.tight_layout(rect=(0, 0.035, 1, 1))
     # The scenario code names this chain's own slots, which past 2 hops are not head/bridge/answer.
     fig.text(
         0.01, 0.012,
-        _scenario_key(factorial_slots(dataset, scenarios[0])),
+        _scenario_key(factorial_slots(split, scenarios[0])),
         fontsize=7.5, color="#444444",
     )
     # No condition segment, since this figure reads both ladders and belongs to neither.
     return _save(
-        fig, dataset, f"factorial_compare_conditions_{dataset}__{model_tag(model)}.png",
+        fig, split, f"factorial_compare_conditions_{split}__{model_tag(model)}.png",
         model=model,
     )
 
 
-# Seaborn's rocket and mako sampled over 0.36-0.78, the band where the two stay hue-separable;
-# see "Conventions & gotchas" for the gates these were solved against.
-ROCKET_RAMP = ["#901D5B", "#BD1655", "#E03143", "#F16445", "#F5946B"]
-MAKO_RAMP = ["#3D5195", "#3671A0", "#348EA7", "#39ACAC", "#55CAAD"]
-CONDITION_GEOMEAN_RAMP = {CLOSED_BOOK: ROCKET_RAMP, OPEN_BOOK: MAKO_RAMP}
-
-
-def _condition_shades(condition: str, backend: str) -> dict[str, tuple]:
+def _condition_shades(condition: str, backend: str) -> dict[str, str]:
     """One shade per effort rung in the condition's own ramp, so hue carries the condition and
     lightness the rung.
     """
     order = effort_order(backend)
-    ramp = LinearSegmentedColormap.from_list(condition, CONDITION_GEOMEAN_RAMP[condition])
-    return {e: ramp(v) for e, v in zip(order, np.linspace(0, 1, len(order)), strict=True)}
+    shades = sample_ramp(CONDITION_GEOMEAN_RAMP[condition], len(order))
+    return dict(zip(order, shades, strict=True))
 
 
 def _count_range(counts: Sequence[int]) -> str:
@@ -1468,12 +1425,12 @@ def _count_range(counts: Sequence[int]) -> str:
 
 
 def plot_acc_vs_geomean_conditions(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm", *, min_bin: int = 10,
+    split: str, model: str, efforts: list[str], backend: str = "vllm", *, min_bin: int = 10,
 ) -> Path:
     """Composed-question accuracy vs chain-mean popularity in both retrieval conditions on one
     axis, with hue carrying the condition and lightness the effort rung.
     """
-    freq, axes = geomean_axis(dataset)
+    freq, axes = geomean_axis(split)
 
     # Shared decade bins over the whole pool so both ladders are comparable bin-for-bin.
     bins = decade_bins(freq.pv_geomean.to_numpy(float))
@@ -1485,7 +1442,7 @@ def plot_acc_vs_geomean_conditions(
     for condition in (CLOSED_BOOK, OPEN_BOOK):
         for effort in efforts:
             cx, rate, lo, hi, n_items = _geomean_curve(
-                freq, dataset, model, effort, bins, condition=condition, min_bin=min_bin
+                freq, split, model, effort, bins, condition=condition, min_bin=min_bin
             )
             counts.append(n_items)
             plotted_cx.append(cx)
@@ -1502,10 +1459,10 @@ def plot_acc_vs_geomean_conditions(
     ax.set_xlabel(
         f"geometric mean pageviews over the {len(axes)} chain nodes (log scale, one bin per decade)"
     )
-    ax.set_ylabel(acc_label(dataset))
+    ax.set_ylabel(acc_label(split))
     ax.set_title(
-        f"{model} — {acc_label(dataset)} vs chain-mean popularity, closed-book vs open-book\n"
-        f"{dataset_label(dataset)}  (n={_count_range(counts)} per ladder)"
+        f"{model} — {acc_label(split)} vs chain-mean popularity, closed-book vs open-book\n"
+        f"{split_label(split)}  (n={_count_range(counts)} per ladder)"
     )
     ax.grid(True, which="major", color="#DDDDDD", linewidth=0.7, zorder=0)
     ax.spines[["top", "right"]].set_visible(False)
@@ -1533,15 +1490,73 @@ def plot_acc_vs_geomean_conditions(
     )
     # No condition segment, since this figure reads both ladders and belongs to neither.
     return _save(
-        fig, dataset, f"acc_vs_geomean_conditions_{dataset}__{model_tag(model)}.png", model=model
+        fig, split, f"acc_vs_geomean_conditions_{split}__{model_tag(model)}.png", model=model
     )
+
+
+def _hop_shades(splits: Sequence[str]) -> dict[str, tuple]:
+    """One viridis shade per split, ordered by hop count so depth reads as lightness."""
+    order = sorted(splits, key=lambda s: chain_shape(s)[0])
+    cmap = plt.get_cmap("viridis")
+    shades = np.linspace(0.12, 0.88, len(order))
+    return {s: cmap(v) for s, v in zip(order, shades, strict=True)}
+
+
+def plot_acc_vs_geomean_hops(
+    splits: Sequence[str], model: str, effort: str | None, backend: str = "vllm", *,
+    condition: str = CLOSED_BOOK, min_bin: int = 10,
+) -> Path:
+    """Composed-question accuracy vs each pool's own `pv_geomean`, one line per split, so the
+    tail-accuracy trend can be read across hop depths on one shared (log-pageview) x-axis.
+    """
+    shades = _hop_shades(splits)
+    fig, ax = plt.subplots(figsize=(10, 6))
+    plotted_cx: list[np.ndarray] = []
+    for split in sorted(splits, key=lambda s: chain_shape(s)[0]):
+        freq, _ = geomean_axis(split)
+        bins = decade_bins(freq.pv_geomean.to_numpy(float))
+        cx, rate, lo, hi, n_items = _geomean_curve(
+            freq, split, model, effort, bins, condition=condition, min_bin=min_bin
+        )
+        if len(cx) == 0:
+            print(f"skip {split}: no bin clears min_bin={min_bin}")
+            continue
+        plotted_cx.append(cx)
+        n = chain_shape(split)[0]
+        ax.errorbar(
+            cx, rate, yerr=yerr(rate, lo, hi), color=shades[split], marker="o", markersize=4,
+            linewidth=1.6, capsize=2, elinewidth=0.9, markeredgecolor="white",
+            markeredgewidth=0.5, label=f"{n}-hop  {split_label(split)}  (n={n_items})",
+        )
+
+    _set_decade_xticks(ax, decade_bins(np.concatenate(plotted_cx)))
+    _fit_decade_xlim(ax, plotted_cx)
+    ax.set_ylim(0, 1)
+    ax.set_xlabel("geometric mean pageviews over the chain's own nodes (log scale)")
+    ax.set_ylabel("composed-question accuracy")
+    ax.set_title(
+        f"{model} — accuracy vs chain-mean popularity across hop depths"
+        f"{_condition_label(condition)}  (effort: {effort or 'default'})"
+    )
+    ax.grid(True, which="major", color="#DDDDDD", linewidth=0.7, zorder=0)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(title="hop depth (viridis, light=shallow)", frameon=False, fontsize=8, title_fontsize=8)
+    fig.tight_layout()
+
+    out = FIGURES_DIR / "joint" / condition
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"acc_vs_geomean_hops__{model_tag(model)}__{effort or 'default'}.png"
+    fig.savefig(out / name, dpi=150)
+    plt.close(fig)
+    print(f"wrote {out / name}")
+    return out / name
 
 
 # ---------------------------------------------------------------------------
 # The depth ladder — the same question truncated to its leading 1..N hops.
 # ---------------------------------------------------------------------------
 def plot_acc_vs_depth(
-    dataset: str, model: str, efforts: list[str], backend: str = "vllm", *,
+    split: str, model: str, efforts: list[str], backend: str = "vllm", *,
     condition: str = CLOSED_BOOK,
 ) -> Path:
     """Accuracy against truncation depth, with what adding each hop cost below it."""
@@ -1551,12 +1566,12 @@ def plot_acc_vs_depth(
     for effort in efforts:
         try:
             ladders[effort] = load_depth_ladder(
-                dataset, model, effort, condition=condition
+                split, model, effort, condition=condition
             )
         except FileNotFoundError as exc:
             print(f"skip {effort}: {exc}")
     if not ladders:
-        raise SystemExit(f"no {condition} depth ladder for {dataset} / {model}")
+        raise SystemExit(f"no {condition} depth ladder for {split} / {model}")
 
     shades = _condition_shades(condition, backend)
     marker = CONDITION_MARKER[condition]
@@ -1590,7 +1605,7 @@ def plot_acc_vs_depth(
     # The chain is spelled out on the x axis, so the title carries only the run it describes.
     ax.set_title(
         f"accuracy vs truncation depth — {CONDITION_TITLE[condition]}\n"
-        f"{base_dataset(dataset)}  ·  {model}  ·  n={deepest.n[0]:,}"
+        f"{base_split(split)}  ·  {model}  ·  n={deepest.n[0]:,}"
     )
     ax.legend(fontsize=8)
 
@@ -1609,7 +1624,7 @@ def plot_acc_vs_depth(
     ax2.set_xlabel("truncation depth — the node each truncation answers with")
     ax2.set_xticks(x)
     # Naming the terminal node is what makes a depth readable as a question rather than a number.
-    slots = chain_shape(dataset)[1]
+    slots = chain_shape(split)[1]
     ax2.set_xticklabels(
         [f"{d}\n{slots[d]}" if d < len(slots) else f"{d}" for d in x], fontsize=8
     )
@@ -1630,7 +1645,7 @@ def plot_acc_vs_depth(
     fig.tight_layout()
     tag = _figure_tag(condition)
     return _save(
-        fig, dataset, f"{tag}acc_vs_depth_{dataset}__{model_tag(model)}.png",
+        fig, split, f"{tag}acc_vs_depth_{split}__{model_tag(model)}.png",
         model=model, condition=condition, tight_bbox=True,
     )
 
@@ -1638,9 +1653,9 @@ def plot_acc_vs_depth(
 # ---------------------------------------------------------------------------
 # CLI — one subcommand per figure.
 # ---------------------------------------------------------------------------
-def _expand(dataset: str) -> list[str]:
-    """`all` -> the base (non-factorial) datasets."""
-    return list(BASE_DATASETS) if dataset == "all" else [dataset]
+def _expand(split: str) -> list[str]:
+    """`all` -> the base (non-factorial) splits."""
+    return list(BASE_SPLITS) if split == "all" else [split]
 
 
 def _resolve_model(model: str | None, backend: str) -> str:
@@ -1664,12 +1679,12 @@ def _figure_tag(condition: str) -> str:
 
 
 def _reasoning_efforts(
-    dataset: str, model: str, backend: str, condition: str = CLOSED_BOOK
+    split: str, model: str, backend: str, condition: str = CLOSED_BOOK
 ) -> list[str]:
-    efforts = available_efforts(dataset, model, backend, condition=condition)
+    efforts = available_efforts(split, model, backend, condition=condition)
     if not efforts:
         raise SystemExit(
-            f"no {backend} result files for {dataset} / {model} "
+            f"no {backend} result files for {split} / {model} "
             f"under {condition}/<effort>/"
         )
     return efforts
@@ -1685,12 +1700,12 @@ def main(argv: list[str] | None = None) -> None:
 
     def _freq_axis(name: str, help_: str):
         p = sub.add_parser(name, help=help_)
-        p.add_argument("--dataset", choices=[*DATASETS, "all"], default="all")
+        p.add_argument("--split", choices=[*SPLITS, "all"], default="all")
         return p
 
     def _reasoning(name: str, help_: str):
         p = sub.add_parser(name, help=help_)
-        p.add_argument("--dataset", default="wd_birthplace")
+        p.add_argument("--split", default="wd_birthplace")
         p.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
         p.add_argument(
             "--model", default=None,
@@ -1703,7 +1718,7 @@ def main(argv: list[str] | None = None) -> None:
         return p
 
     p_pop = sub.add_parser("acc-vs-popularity", help="accuracy & penalty vs answer pageviews")
-    p_pop.add_argument("--dataset", default="wd_birthplace_stratified")
+    p_pop.add_argument("--split", default="wd_birthplace_stratified")
     p_pop.add_argument("--model", default=None, help="read the sweep tree for this model id")
     p_pop.add_argument("--effort", default=None, help="reasoning effort subdir (with --model)")
 
@@ -1714,16 +1729,16 @@ def main(argv: list[str] | None = None) -> None:
     p_fh = sub.add_parser(
         "freq-hist", help="log-x pageview histogram per chain node, plus the geomean axis"
     )
-    p_fh.add_argument("--dataset", required=True)
+    p_fh.add_argument("--split", required=True)
     p_fh.add_argument("--cols", type=int, default=4, help="panels per row in the grid")
 
     p_hist = sub.add_parser("freq-hist-compare", help="pageview histograms per chain role")
-    p_hist.add_argument("--dataset", default="wd_birthplace")
+    p_hist.add_argument("--split", default="wd_birthplace")
 
     p_cells = sub.add_parser(
         "cell-occupancy", help="pool items per factorial cell, against the balanced design"
     )
-    p_cells.add_argument("--dataset", default="wd_birthplace")
+    p_cells.add_argument("--split", default="wd_birthplace")
 
     _reasoning("acc-vs-reasoning", "accuracy across the effort ladder (bar + popularity lines)")
     _reasoning("grouped-acc-reasoning", "per-hop + composed bars across the effort ladder")
@@ -1736,7 +1751,7 @@ def main(argv: list[str] | None = None) -> None:
         "acc-vs-geomean",
         help="accuracy vs the geometric mean of the chain's node pageviews, per effort rung",
     )
-    p_geo.add_argument("--dataset", default="wd_birthplace_stratified")
+    p_geo.add_argument("--split", default="wd_birthplace_stratified")
     p_geo.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
     p_geo.add_argument(
         "--model", nargs="+", default=None,
@@ -1753,16 +1768,29 @@ def main(argv: list[str] | None = None) -> None:
         "acc-vs-geomean-conditions",
         help="accuracy vs chain-mean pageviews, closed-book vs open-book on one axis",
     )
-    p_geo_cmp.add_argument("--dataset", default="wd_birthplace_stratified")
+    p_geo_cmp.add_argument("--split", default="wd_birthplace_stratified")
     p_geo_cmp.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
     p_geo_cmp.add_argument("--model", default=FACTORIAL_MODEL_DEFAULT)
     p_geo_cmp.add_argument(
         "--min-bin", type=int, default=10, help="drop bins under this many items"
     )
 
+    p_geo_hops = sub.add_parser(
+        "acc-vs-geomean-hops",
+        help="accuracy vs chain-mean pageviews, one line per hop depth on a shared axis",
+    )
+    p_geo_hops.add_argument("--split", nargs="+", required=True, help="one split per hop depth")
+    p_geo_hops.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
+    p_geo_hops.add_argument("--model", default=None, help="read the sweep tree for this model id")
+    p_geo_hops.add_argument("--effort", default=None, help="reasoning effort subdir")
+    p_geo_hops.add_argument(
+        "--condition", choices=[CLOSED_BOOK, OPEN_BOOK], default=CLOSED_BOOK,
+    )
+    p_geo_hops.add_argument("--min-bin", type=int, default=10, help="drop bins under this many items")
+
     def _factorial(name: str, help_: str):
         p = sub.add_parser(name, help=help_)
-        p.add_argument("--dataset", default="wd_birthplace_stratified")
+        p.add_argument("--split", default="wd_birthplace_stratified")
         p.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
         p.add_argument("--model", default=FACTORIAL_MODEL_DEFAULT)
         p.add_argument(
@@ -1780,96 +1808,102 @@ def main(argv: list[str] | None = None) -> None:
         "factorial-compare",
         help="closed-book vs open-book on the nested ddd/ddt/dtt/ttt ladder, with both deltas",
     )
-    p_cmp.add_argument("--dataset", default="wd_birthplace_stratified")
+    p_cmp.add_argument("--split", default="wd_birthplace_stratified")
     p_cmp.add_argument("--backend", choices=["vllm", "openai"], default="vllm")
     p_cmp.add_argument("--model", default=FACTORIAL_MODEL_DEFAULT)
 
     args = ap.parse_args(argv)
 
     if args.figure == "acc-vs-popularity":
-        plot_acc_vs_popularity(args.dataset, args.model, args.effort)
+        plot_acc_vs_popularity(args.split, args.model, args.effort)
     elif args.figure == "acc-vs-fanswer":
-        for ds in _expand(args.dataset):
+        for ds in _expand(args.split):
             plot_acc_vs_fanswer(ds)
     elif args.figure == "acc-vs-freq-3panel":
-        for ds in _expand(args.dataset):
+        for ds in _expand(args.split):
             plot_acc_vs_freq_3panel(ds)
     elif args.figure == "acc-heatmap":
-        for ds in _expand(args.dataset):
+        for ds in _expand(args.split):
             plot_acc_heatmap(ds)
     elif args.figure == "freq-hist":
-        plot_freq_hist(args.dataset, args.cols)
+        plot_freq_hist(args.split, args.cols)
     elif args.figure == "freq-hist-compare":
-        plot_freq_hist_compare(args.dataset)
+        plot_freq_hist_compare(args.split)
     elif args.figure == "cell-occupancy":
-        plot_cell_occupancy(args.dataset)
+        plot_cell_occupancy(args.split)
     elif args.figure == "acc-vs-reasoning":
         model = _resolve_model(args.model, args.backend)
-        efforts = _reasoning_efforts(args.dataset, model, args.backend, args.condition)
+        efforts = _reasoning_efforts(args.split, model, args.backend, args.condition)
         plot_acc_vs_reasoning_bar(
-            args.dataset, model, efforts, args.backend, condition=args.condition
+            args.split, model, efforts, args.backend, condition=args.condition
         )
         plot_acc_vs_popularity_by_reasoning(
-            args.dataset, model, efforts, args.backend, condition=args.condition
+            args.split, model, efforts, args.backend, condition=args.condition
         )
     elif args.figure == "acc-vs-depth":
         model = _resolve_model(args.model, args.backend)
         plot_acc_vs_depth(
-            args.dataset,
+            args.split,
             model,
-            _reasoning_efforts(args.dataset, model, args.backend, args.condition),
+            _reasoning_efforts(args.split, model, args.backend, args.condition),
             args.backend,
             condition=args.condition,
         )
     elif args.figure == "acc-vs-geomean":
         models = [_resolve_model(m, args.backend) for m in (args.model or [None])]
         by_model = {
-            m: _reasoning_efforts(args.dataset, m, args.backend, args.condition) for m in models
+            m: _reasoning_efforts(args.split, m, args.backend, args.condition) for m in models
         }
         if empty := [m for m, e in by_model.items() if not e]:
             raise SystemExit(f"no effort rung has results for {', '.join(empty)}")
         plot_acc_vs_geomean_by_reasoning(
-            args.dataset, models, by_model, args.backend, condition=args.condition,
+            args.split, models, by_model, args.backend, condition=args.condition,
             min_bin=args.min_bin,
         )
     elif args.figure == "acc-vs-geomean-conditions":
         # Only rungs both ladders have run are comparable, so intersect rather than union.
-        closed = _reasoning_efforts(args.dataset, args.model, args.backend, CLOSED_BOOK)
-        opened = _reasoning_efforts(args.dataset, args.model, args.backend, OPEN_BOOK)
+        closed = _reasoning_efforts(args.split, args.model, args.backend, CLOSED_BOOK)
+        opened = _reasoning_efforts(args.split, args.model, args.backend, OPEN_BOOK)
         efforts = [e for e in closed if e in opened]
         if not efforts:
             raise SystemExit(
                 f"no effort rung has results under both {CLOSED_BOOK}/ and {OPEN_BOOK}/"
             )
         plot_acc_vs_geomean_conditions(
-            args.dataset, args.model, efforts, args.backend, min_bin=args.min_bin
+            args.split, args.model, efforts, args.backend, min_bin=args.min_bin
+        )
+    elif args.figure == "acc-vs-geomean-hops":
+        model = _resolve_model(args.model, args.backend)
+        plot_acc_vs_geomean_hops(
+            args.split, model, args.effort, args.backend, condition=args.condition,
+            min_bin=args.min_bin,
         )
     elif args.figure == "grouped-acc-reasoning":
         model = _resolve_model(args.model, args.backend)
-        efforts = _reasoning_efforts(args.dataset, model, args.backend, args.condition)
+        efforts = _reasoning_efforts(args.split, model, args.backend, args.condition)
         plot_grouped_acc_reasoning(
-            args.dataset, model, efforts, args.backend, condition=args.condition
+            args.split, model, efforts, args.backend, condition=args.condition
         )
     elif args.figure == "factorial-compare":
         # Only rungs both ladders have run are comparable, so intersect rather than union.
-        closed = _reasoning_efforts(args.dataset, args.model, args.backend, CLOSED_BOOK)
-        opened = _reasoning_efforts(args.dataset, args.model, args.backend, OPEN_BOOK)
+        closed = _reasoning_efforts(args.split, args.model, args.backend, CLOSED_BOOK)
+        opened = _reasoning_efforts(args.split, args.model, args.backend, OPEN_BOOK)
         efforts = [e for e in closed if e in opened]
         if not efforts:
             raise SystemExit(
                 f"no effort rung has results under both {CLOSED_BOOK}/ and {OPEN_BOOK}/"
             )
-        plot_factorial_condition_compare(args.dataset, args.model, efforts, args.backend)
+        plot_factorial_condition_compare(args.split, args.model, efforts, args.backend)
     elif args.figure.startswith("factorial"):
-        efforts = _reasoning_efforts(args.dataset, args.model, args.backend, args.condition)
+        efforts = _reasoning_efforts(args.split, args.model, args.backend, args.condition)
         want = args.figure.removeprefix("factorial-")
         if want in ("grid", "all"):
             plot_factorial_grid(
-                args.dataset, args.model, efforts, args.backend, condition=args.condition
+                args.split, args.model, efforts, args.backend, condition=args.condition
             )
         if want in ("main-effects", "all"):
             plot_factorial_main_effects(
-                args.dataset, args.model, efforts, args.backend, condition=args.condition
+                args.split, args.model, efforts, args.backend, condition=args.condition
             )
 
 
