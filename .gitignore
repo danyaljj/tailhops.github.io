@@ -223,6 +223,9 @@ __marimo__/
 # is planned instead of committing any of it here.
 /data/
 .DS_Store
+# Raw per-item dumps an analysis script writes beside its figures (e.g. analysis/bridges.py,
+# compgap.py) -- a few MB each, versus a few KB for the aggregate csv/png beside them.
+figures/**/items*.parquet
 
 # run logs / scheduler output (kept local, not tracked)
 /nohup.out
