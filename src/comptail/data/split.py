@@ -173,6 +173,26 @@ def dump_items(items: Iterable[TwoHopItem], path: str | Path) -> Path:
     return path
 
 
+def sniff_item_kind(path: str | Path) -> str:
+    """The item shape a jsonl file actually holds, read off its first row's own keys, since a
+    webapp-built split's slug can go unregistered even though its content is real."""
+    path = Path(path)
+    with path.open(encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            d = json.loads(line)
+            if "leg_spans" in d:
+                return "graph"
+            if "nodes" in d:
+                return "chain"
+            if "head" in d:
+                return "twohop"
+            return "unknown"
+    return "empty"
+
+
 def load_items(path: str | Path) -> list[TwoHopItem]:
     """Read a jsonl file written by `dump_items` back into `TwoHopItem`s."""
     path = Path(path)
