@@ -1,12 +1,12 @@
-"""Offline tests for the dataset slug: the name is the chain, and its token count is the hops."""
+"""Offline tests for the split slug: the name is the chain, and its token count is the hops."""
 
 import pytest
 
-from comptail.data import CHAIN_DATASETS, DATASETS, is_chain_dataset
+from comptail.data import CHAIN_SPLITS, SPLITS, is_chain_split
 from comptail.data.chains import CHAIN_SPECS, ChainSpec
 from comptail.data.naming import (
     LEGACY_SLUGS,
-    base_dataset,
+    base_split,
     check_not_legacy,
     n_hops,
     slug_from_nodes,
@@ -61,12 +61,12 @@ def test_a_node_may_not_be_named_after_a_variant_suffix():
 
 @pytest.mark.parametrize("variant", ["stratified", "stratified_mini", "sample", "mini"])
 def test_a_subset_resolves_to_its_pool_at_the_pools_depth(variant):
-    dataset = f"work_author_school_year_{variant}"
-    assert base_dataset(dataset) == "work_author_school_year"
-    assert variant_of(dataset) == variant
-    assert n_hops(dataset) == 3
-    assert items_path(dataset).name == f"items_{variant}.jsonl"
-    assert items_path(dataset).parent == pool_dir("work_author_school_year")
+    split = f"work_author_school_year_{variant}"
+    assert base_split(split) == "work_author_school_year"
+    assert variant_of(split) == variant
+    assert n_hops(split) == 3
+    assert items_path(split).name == f"items_{variant}.jsonl"
+    assert items_path(split).parent == pool_dir("work_author_school_year")
 
 
 def test_artifacts_sort_by_hop_then_pool():
@@ -91,9 +91,9 @@ def test_a_retired_slug_fails_loudly_and_names_its_replacement(old, new):
 
 
 def test_the_registries_agree_on_which_reader_a_slug_needs():
-    assert is_chain_dataset("work_author_school_year_stratified")
-    assert not is_chain_dataset("work_author_birthplace_stratified")
-    assert set(DATASETS) & set(CHAIN_DATASETS) == set()
+    assert is_chain_split("work_author_school_year_stratified")
+    assert not is_chain_split("work_author_birthplace_stratified")
+    assert set(SPLITS) & set(CHAIN_SPLITS) == set()
 
 
 def test_no_two_pools_claim_one_slug():

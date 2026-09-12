@@ -1,4 +1,4 @@
-"""Where a dataset's artifacts live — `data/{n}-hop/{pool}/`, so the tree sorts by chain length
+"""Where a split's artifacts live — `data/{n}-hop/{pool}/`, so the tree sorts by chain length
 then by name and every stage resolves a path the same way.
 """
 
@@ -8,50 +8,60 @@ import argparse
 from pathlib import Path
 
 from comptail.config import CLOSED_BOOK, DATA_DIR, model_tag
-from comptail.data.naming import base_dataset, check_not_legacy, hop_dir, variant_of
+from comptail.data.naming import base_split, check_not_legacy, hop_dir, variant_of
 
 # The sweep tree's root under `data/`, kept out of the hop sort because it partitions by model
 # first.
 RESULTS_DIRNAME = "results"
 
 
-def _suffix(dataset: str) -> str:
+def _suffix(split: str) -> str:
     """The filename tail a subset carries, e.g. `_stratified`, empty for the whole pool."""
-    variant = variant_of(dataset)
+    variant = variant_of(split)
     return f"_{variant}" if variant else ""
 
 
-def pool_dir(dataset: str, *, create: bool = False, root: Path | str | None = None) -> Path:
-    """The directory holding every artifact of the pool a dataset belongs to, under `root` when a
+def pool_dir(split: str, *, create: bool = False, root: Path | str | None = None) -> Path:
+    """The directory holding every artifact of the pool a split belongs to, under `root` when a
     caller supplies its own data directory.
     """
-    check_not_legacy(dataset)
-    path = Path(root or DATA_DIR) / hop_dir(dataset) / base_dataset(dataset)
+    check_not_legacy(split)
+    path = Path(root or DATA_DIR) / hop_dir(split) / base_split(split)
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def items_path(dataset: str, *, create: bool = False, root: Path | str | None = None) -> Path:
+def items_path(split: str, *, create: bool = False, root: Path | str | None = None) -> Path:
     """The frozen item file, e.g. `data/2-hop/work_author_birthplace/items_stratified.jsonl`."""
-    return pool_dir(dataset, create=create, root=root) / f"items{_suffix(dataset)}.jsonl"
+    return pool_dir(split, create=create, root=root) / f"items{_suffix(split)}.jsonl"
 
 
-def freq_table_base(dataset: str, *, create: bool = False, root: Path | str | None = None) -> Path:
+def freq_table_base(split: str, *, create: bool = False, root: Path | str | None = None) -> Path:
     """The pageview table's path without an extension, since the builder writes two formats."""
-    return pool_dir(dataset, create=create, root=root) / f"freq_table{_suffix(dataset)}"
+    return pool_dir(split, create=create, root=root) / f"freq_table{_suffix(split)}"
 
 
 def freq_table_path(
-    dataset: str, ext: str = "csv", *, create: bool = False, root: Path | str | None = None
+    split: str, ext: str = "csv", *, create: bool = False, root: Path | str | None = None
 ) -> Path:
     """The pageview table beside its items, in either of the two formats the pipeline writes."""
-    return freq_table_base(dataset, create=create, root=root).with_suffix(f".{ext}")
+    return freq_table_base(split, create=create, root=root).with_suffix(f".{ext}")
 
 
-def results_path(dataset: str, *, create: bool = False, root: Path | str | None = None) -> Path:
+def splits_with_freq_table(root: Path | str | None = None) -> list[str]:
+    """Every split slug that already has a pageview table, subsets included, in path order."""
+    base = Path(root or DATA_DIR)
+    out = []
+    for csv_path in sorted(base.glob("*-hop/*/freq_table*.csv")):
+        variant = csv_path.stem[len("freq_table"):]
+        out.append(csv_path.parent.name + variant)
+    return out
+
+
+def results_path(split: str, *, create: bool = False, root: Path | str | None = None) -> Path:
     """The flat results file of an unladdered run, which sits in the pool directory."""
-    return pool_dir(dataset, create=create, root=root) / f"results_{dataset}.jsonl"
+    return pool_dir(split, create=create, root=root) / f"results_{split}.jsonl"
 
 
 def variant_items_path(
@@ -71,7 +81,7 @@ def variant_freq_base(
 
 
 def results_dir(
-    dataset: str,
+    split: str,
     model: str,
     effort: str | None,
     *,
@@ -79,9 +89,9 @@ def results_dir(
     root: Path | str | None = None,
 ) -> Path:
     """One run's directory, mirroring the data tree's hop-then-name sort under the model slug."""
-    check_not_legacy(dataset)
+    check_not_legacy(split)
     return (
-        Path(root or DATA_DIR) / RESULTS_DIRNAME / model_tag(model) / hop_dir(dataset) / dataset
+        Path(root or DATA_DIR) / RESULTS_DIRNAME / model_tag(model) / hop_dir(split) / split
         / condition / (effort or "default")
     )
 
@@ -92,7 +102,7 @@ DEPTH_DIRNAME = "depth"
 
 
 def depth_dir(
-    dataset: str,
+    split: str,
     model: str,
     effort: str | None,
     depth: int,
@@ -105,7 +115,7 @@ def depth_dir(
     if depth < 1:
         raise ValueError(f"depth must be at least 1, got {depth}")
     path = (
-        results_dir(dataset, model, effort, condition=condition, root=root)
+        results_dir(split, model, effort, condition=condition, root=root)
         / DEPTH_DIRNAME / str(depth)
     )
     if create:
@@ -114,7 +124,7 @@ def depth_dir(
 
 
 def depth_results_path(
-    dataset: str,
+    split: str,
     model: str,
     effort: str | None,
     depth: int,
@@ -125,13 +135,44 @@ def depth_results_path(
 ) -> Path:
     """Where one depth's results are frozen, named like every other results file."""
     run = depth_dir(
-        dataset, model, effort, depth, condition=condition, create=create, root=root
+        split, model, effort, depth, condition=condition, create=create, root=root
     )
-    return run / f"results_{dataset}.jsonl"
+    return run / f"results_{split}.jsonl"
+
+
+# The hop screen's tree, one model-independent sub-question list with one answer set per model.
+HOPSCREEN_DIRNAME = "hopscreen"
+
+
+def hopscreen_root(*, create: bool = False, root: Path | str | None = None) -> Path:
+    """The hop screen's root, where the model-independent unique sub-question list lives."""
+    path = Path(root or DATA_DIR) / HOPSCREEN_DIRNAME
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def hopscreen_dir(model: str, *, create: bool = False, root: Path | str | None = None) -> Path:
+    """One model's screened answers and known vectors, under the same slug as the sweep tree."""
+    path = hopscreen_root(root=root) / model_tag(model)
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def hop_known_path(
+    split: str, model: str, *, create: bool = False, root: Path | str | None = None
+) -> Path:
+    """One split's per-item known vector, sorted by hop like every other artifact."""
+    check_not_legacy(split)
+    path = hopscreen_dir(model, root=root) / "known" / hop_dir(split) / f"{split}.csv"
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def out_path_for(
-    dataset: str,
+    split: str,
     backend: str,
     model: str,
     effort: str | None,
@@ -143,9 +184,9 @@ def out_path_for(
     the pool directory otherwise.
     """
     if backend == "openai" or effort is not None:
-        run = results_dir(dataset, model, effort, condition=condition, root=root)
-        return run / f"results_{dataset}.jsonl"
-    return results_path(dataset, root=root)
+        run = results_dir(split, model, effort, condition=condition, root=root)
+        return run / f"results_{split}.jsonl"
+    return results_path(split, root=root)
 
 
 # What `main` can print, so a slurm file asks for a path instead of rebuilding the layout in bash.
@@ -161,7 +202,7 @@ _KINDS = {
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("kind", choices=[*_KINDS, "run-glob", "depth-glob"])
-    ap.add_argument("dataset")
+    ap.add_argument("split")
     ap.add_argument("--condition", default=CLOSED_BOOK)
     ap.add_argument("--effort", default="*")
     ap.add_argument("--depth", default="*", help="depth-glob only: one truncation depth, or '*'")
@@ -171,17 +212,17 @@ def main() -> None:
     if args.kind == "depth-glob":
         # The depth ladder's counterpart to run-glob, which the depth sweep's tail gates on.
         path = (
-            DATA_DIR / RESULTS_DIRNAME / "*" / hop_dir(args.dataset) / args.dataset
+            DATA_DIR / RESULTS_DIRNAME / "*" / hop_dir(args.split) / args.split
             / args.condition / args.effort / DEPTH_DIRNAME / args.depth
         )
     elif args.kind == "run-glob":
         # A glob over every model, which is how the sweep tails check a ladder for completeness.
         path = (
-            DATA_DIR / RESULTS_DIRNAME / "*" / hop_dir(args.dataset) / args.dataset
+            DATA_DIR / RESULTS_DIRNAME / "*" / hop_dir(args.split) / args.split
             / args.condition / args.effort
         )
     else:
-        path = _KINDS[args.kind](args.dataset)
+        path = _KINDS[args.kind](args.split)
     print(path.relative_to(Path(DATA_DIR).parent) if args.relative else path)
 
 

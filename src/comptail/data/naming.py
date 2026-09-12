@@ -1,4 +1,4 @@
-"""The one definition of a dataset slug — the chain's node names joined by underscore, so the
+"""The one definition of a split slug — the chain's node names joined by underscore, so the
 name states the chain and its token count states the hop count.
 """
 
@@ -27,7 +27,7 @@ LEGACY_SLUGS: dict[str, str] = {
 }
 
 # The pool every stage defaults to, still the chain the study was built on.
-DEFAULT_DATASET = "work_author_birthplace"
+DEFAULT_SPLIT = "work_author_birthplace"
 
 # What an unregistered slug too short to state its own shape is assumed to be.
 _DEFAULT_HOPS = 2
@@ -46,7 +46,7 @@ def check_node_names(key: str, node_names: Sequence[str]) -> None:
         if not _NODE_TOKEN.match(name):
             raise ValueError(
                 f"{key}: node name {name!r} must be one lowercase token (no underscore), or the "
-                f"dataset slug cannot state its own hop count"
+                f"split slug cannot state its own hop count"
             )
         if name in RESERVED_TOKENS:
             raise ValueError(
@@ -63,20 +63,20 @@ def check_graph_tag(key: str, tag: str) -> None:
         raise ValueError(f"{key}: combinator tag {tag!r} is a reserved variant suffix")
 
 
-def variant_of(dataset: str) -> str | None:
-    """The subset a dataset is, e.g. `stratified`, or None when it is the whole pool."""
+def variant_of(split: str) -> str | None:
+    """The subset a split is, e.g. `stratified`, or None when it is the whole pool."""
     for suffix in VARIANT_SUFFIXES:
-        if dataset.endswith(suffix):
+        if split.endswith(suffix):
             return suffix.lstrip("_")
     return None
 
 
-def base_dataset(dataset: str) -> str:
+def base_split(split: str) -> str:
     """The pool a `_stratified` / `_sample` / `_mini` subset was drawn from."""
     for suffix in VARIANT_SUFFIXES:
-        if dataset.endswith(suffix):
-            return dataset[: -len(suffix)]
-    return dataset
+        if split.endswith(suffix):
+            return split[: -len(suffix)]
+    return split
 
 
 def _pool_hops() -> dict[str, int]:
@@ -96,11 +96,11 @@ def _pool_hops() -> dict[str, int]:
     return hops
 
 
-def n_hops(dataset: str) -> int:
+def n_hops(split: str) -> int:
     """How many hops the composed question spans, from the registry when known and from the slug's
     token count otherwise.
     """
-    base = base_dataset(dataset)
+    base = base_split(split)
     known = _pool_hops().get(base)
     if known is not None:
         return known
@@ -108,18 +108,18 @@ def n_hops(dataset: str) -> int:
     return len(tokens) - 1 if len(tokens) >= 3 else _DEFAULT_HOPS
 
 
-def hop_dir(dataset: str) -> str:
-    """The directory a dataset's artifacts sort into, e.g. `3-hop`."""
-    return f"{n_hops(dataset)}-hop"
+def hop_dir(split: str) -> str:
+    """The directory a split's artifacts sort into, e.g. `3-hop`."""
+    return f"{n_hops(split)}-hop"
 
 
-def check_not_legacy(dataset: str) -> None:
+def check_not_legacy(split: str) -> None:
     """Raise on a slug retired by the 2026-08-13 rename, naming its replacement."""
-    base = base_dataset(dataset)
+    base = base_split(split)
     if base in LEGACY_SLUGS:
-        new = LEGACY_SLUGS[base] + (f"_{variant_of(dataset)}" if variant_of(dataset) else "")
+        new = LEGACY_SLUGS[base] + (f"_{variant_of(split)}" if variant_of(split) else "")
         raise SystemExit(
-            f"'{dataset}' was renamed to '{new}' on 2026-08-13, when dataset slugs became the "
+            f"'{split}' was renamed to '{new}' on 2026-08-13, when split slugs became the "
             f"chain's node names; migrate existing artifacts with "
             f"`python -m comptail.data.rename --apply`"
         )
