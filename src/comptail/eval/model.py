@@ -238,7 +238,7 @@ class VLLMBackend:
     def _chat_template_kwargs(self) -> dict[str, Any]:
         """Pass trained effort to the template without imposing a token-based thinking budget."""
         kwargs: dict[str, Any] = {"enable_thinking": self.enable_thinking}
-        if self.reasoning_effort is not None:
+        if getattr(self, "reasoning_effort", None) is not None:
             kwargs["reasoning_effort"] = self.reasoning_effort
         return kwargs
 
