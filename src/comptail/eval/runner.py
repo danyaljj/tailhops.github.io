@@ -99,6 +99,27 @@ EFFORT_LEVELS: dict[str, EffortLevel] = {
     ),
 }
 
+# Native-effort models set reasoning depth in their chat template, without a thinking-token budget.
+NATIVE_EFFORTS = ("none", "low", "medium", "xhigh")
+NATIVE_MAX_NEW_TOKENS = 65536
+
+
+def native_effort_model(model: str) -> bool:
+    """Whether the model has the Qwen3.8 native effort dial."""
+    return "qwen3.8" in model.lower() or "qwen3_8" in model.lower()
+
+
+def effort_level(effort: str, *, native: bool = False) -> EffortLevel:
+    """Resolve either the enforced budget ladder or the model's native effort ladder."""
+    if native:
+        if effort not in NATIVE_EFFORTS:
+            raise ValueError(f"native effort {effort!r} unsupported; choose from {NATIVE_EFFORTS}")
+        return EffortLevel(
+            effort != "none", NATIVE_MAX_NEW_TOKENS if effort != "none" else 64,
+            _INSTRUCTION if effort != "none" else EFFORT_LEVELS["none"].instruction,
+        )
+    return EFFORT_LEVELS[effort]
+
 
 # System prompt for the chat/reasoning path; the per-level suffix lives in EffortLevel.instruction.
 REASONING_SYSTEM = (
@@ -429,7 +450,7 @@ def run_eval(
     if reasoning:
         if effort not in EFFORT_LEVELS:
             raise ValueError(f"unknown effort {effort!r}; choose from {list(EFFORT_LEVELS)}")
-        max_new_tokens = EFFORT_LEVELS[effort].max_new_tokens
+        max_new_tokens = effort_level(effort, native=native_effort_model(model)).max_new_tokens
         condition = Condition.DIRECT if effort == "none" else Condition.COT
 
     usable = [it for it in items if it.has_subquestions()]
@@ -760,12 +781,14 @@ def main() -> None:
     if model is not None:
         backend_kwargs["model"] = model
     if reasoning:
-        # Chat/thinking mode, where the rung's enforced thinking-token budget is the effort lever.
-        level = EFFORT_LEVELS[args.effort]
+        native = native_effort_model(model)
+        level = effort_level(args.effort, native=native)
         backend_kwargs.update(
             chat=True, enable_thinking=level.enable_thinking, system=REASONING_SYSTEM,
             thinking_token_budget=level.thinking_token_budget, seed=args.seed,
         )
+        if native and level.enable_thinking:
+            backend_kwargs["reasoning_effort"] = args.effort
         if args.backend == "vllm":
             # Only the vllm backend implements the soft-continuation path at all.
             backend_kwargs["reasoning_end_str"] = level.reasoning_end_str
@@ -783,10 +806,10 @@ def main() -> None:
                 "model": model, "effort": args.effort,
                 "backend": args.backend, "seed": args.seed,
                 # How hard this rung pushed, recorded so a frozen run is self-describing.
-                "effort_lever": (
-                    "thinking_token_budget" if level.thinking_token_budget is not None
-                    else "thinking_off"
-                ),
+                "effort_lever": ("native_reasoning_effort" if native and level.enable_thinking
+                                 else "thinking_token_budget" if level.thinking_token_budget is not None
+                                 else "thinking_off"),
+                "reasoning_effort": args.effort if native and level.enable_thinking else None,
                 "thinking_token_budget": level.thinking_token_budget,
                 "max_new_tokens": level.max_new_tokens,
                 # Recorded for reproducibility only; never sent to the model except as the
