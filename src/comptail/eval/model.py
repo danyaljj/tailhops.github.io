@@ -86,10 +86,22 @@ def is_qwen35(model: str) -> bool:
     return "qwen3.5" in m or "qwen3_5" in m
 
 
+def is_qwen38(model: str) -> bool:
+    """True for Qwen3.8 models with a native chat-template reasoning-effort dial."""
+    m = model.lower()
+    return "qwen3.8" in m or "qwen3_8" in m
+
+
 def _recommended_chat_sampling(model: str, enable_thinking: bool) -> dict[str, Any]:
     """Model-family-recommended decoding for the chat/reasoning path, keyed on the model id."""
     if "gemma" in model.lower():
         return {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0}
+    if is_qwen38(model):
+        hot = {"temperature": 1.0, "top_p": 0.95} if enable_thinking else {
+            "temperature": 0.7, "top_p": 0.8
+        }
+        return {**hot, "top_k": 20, "min_p": 0.0,
+                "presence_penalty": 0.0 if enable_thinking else 1.5}
     if is_qwen35(model):
         # Ordered before the Qwen3 fallback below: "qwen3.5" contains "qwen3".
         hot = {"temperature": 1.0, "top_p": 0.95} if enable_thinking else {
@@ -146,6 +158,7 @@ class VLLMBackend:
         min_p: float | None = None,
         presence_penalty: float | None = None,
         thinking_token_budget: int | None = None,
+        reasoning_effort: str | None = None,
         reasoning_end_str: str | None = None,
         seed: int | None = None,
         **kwargs,
@@ -155,6 +168,9 @@ class VLLMBackend:
         self.enable_thinking = enable_thinking
         self.system = system
         self.thinking_token_budget = thinking_token_budget
+        self.reasoning_effort = reasoning_effort
+        if reasoning_effort is not None and thinking_token_budget is not None:
+            raise ValueError("native reasoning_effort cannot be combined with a thinking budget")
         # Set only on `generate_many`'s chat path (see `_chat_soft_budget`): when given, a
         # budget-exhausted trace is continued past this written transition instead of vLLM
         # splicing in a raw forced `</think>` mid-thought.
@@ -180,11 +196,11 @@ class VLLMBackend:
                     "needs the V1 model runner", _v2,
                 )
             os.environ["VLLM_USE_V2_MODEL_RUNNER"] = "0"
-        if is_qwen35(model):
+        if is_qwen35(model) or is_qwen38(model):
             # This study is text-only with short prompts, so skip Qwen3.5's vision tower
             # and cap its 262144-token default context.
             kwargs.setdefault("language_model_only", True)
-            kwargs.setdefault("max_model_len", VLLM_MAX_MODEL_LEN)
+            kwargs.setdefault("max_model_len", 131072 if is_qwen38(model) else VLLM_MAX_MODEL_LEN)
         # vLLM is a heavy, Linux+CUDA-only import, so keep it out of module scope.
         import vllm
 
@@ -219,6 +235,13 @@ class VLLMBackend:
         msgs.append({"role": "user", "content": user})
         return msgs
 
+    def _chat_template_kwargs(self) -> dict[str, Any]:
+        """Pass trained effort to the template without imposing a token-based thinking budget."""
+        kwargs: dict[str, Any] = {"enable_thinking": self.enable_thinking}
+        if self.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        return kwargs
+
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
         return self.generate_many([prompt], max_new_tokens=max_new_tokens)[0]
 
@@ -238,7 +261,7 @@ class VLLMBackend:
             outputs = self._llm.chat(
                 conversations,
                 self._params(max_new_tokens),
-                chat_template_kwargs={"enable_thinking": self.enable_thinking},
+                chat_template_kwargs=self._chat_template_kwargs(),
             )
         else:
             outputs = self._llm.generate(prompts, self._params(max_new_tokens))
@@ -265,7 +288,7 @@ class VLLMBackend:
                     **self._sampling,
                 ),
             ),
-            chat_template_kwargs={"enable_thinking": self.enable_thinking},
+            chat_template_kwargs=self._chat_template_kwargs(),
         )
         results: list[Generation | None] = [None] * len(conversations)
         cont_conversations: list[Any] = []
@@ -296,7 +319,7 @@ class VLLMBackend:
                         **self._sampling,
                     ),
                 ),
-                chat_template_kwargs={"enable_thinking": self.enable_thinking},
+                chat_template_kwargs=self._chat_template_kwargs(),
                 # `continue_final_message` is `.chat()`'s own parameter, not a template kwarg,
                 # and vLLM requires `add_generation_prompt=False` alongside it.
                 add_generation_prompt=False,
@@ -356,7 +379,7 @@ class VLLMBackend:
         outputs = self._llm.chat(
             convs,
             params,
-            chat_template_kwargs={"enable_thinking": self.enable_thinking},
+            chat_template_kwargs=self._chat_template_kwargs(),
         )
         return [self._to_generation(o) for o in outputs]
 
@@ -414,6 +437,7 @@ class TransformersBackend:
         min_p: float | None = None,
         presence_penalty: float | None = None,
         thinking_token_budget: int | None = None,
+        reasoning_effort: str | None = None,
         seed: int | None = None,
         **kwargs,
     ) -> None:
@@ -428,6 +452,7 @@ class TransformersBackend:
         self.device = device
         self.chat = chat
         self.enable_thinking = enable_thinking
+        self.reasoning_effort = reasoning_effort
         self.system = system
         # See VLLMBackend.__init__ — Qwen3.5's template spends the opener on the prompt.
         self._reattach_think_open = chat and enable_thinking and is_qwen35(model)
@@ -454,11 +479,14 @@ class TransformersBackend:
         if self.chat:
             msgs = ([{"role": "system", "content": self.system}] if self.system else [])
             msgs.append({"role": "user", "content": prompt})
+            template_kwargs = {"enable_thinking": self.enable_thinking}
+            if self.reasoning_effort is not None:
+                template_kwargs["reasoning_effort"] = self.reasoning_effort
             text_in = self._tok.apply_chat_template(
                 msgs,
                 tokenize=False,
                 add_generation_prompt=True,
-                enable_thinking=self.enable_thinking,
+                **template_kwargs,
             )
         inputs = self._tok(text_in, return_tensors="pt").to(self._model.device)
         # Mirrors the vLLM backend via the shared `sampling_config`.
