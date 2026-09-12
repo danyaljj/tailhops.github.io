@@ -129,6 +129,22 @@ def test_the_screening_query_counts_the_same_chain_the_build_would_enumerate():
     assert "schema:name" in screen._where(spec, titles=True)
 
 
+def test_pool_size_reads_hop_zeros_true_out_degree_not_a_completed_chain(monkeypatch):
+    # A branch a later hop fails to complete would vanish from `screen._where`'s own rows, so hop
+    # 0's true degree is queried unjoined against the head population instead.
+    spec = CHAIN_SPECS["film_director_birthplace"]
+    seen = []
+    monkeypatch.setattr(screen, "_ask", lambda q, session=None: seen.append(q) or
+                        [{"heads": {"value": "0"}, "pool": {"value": "0"}}])
+    screen.pool_size(spec)
+    (query,) = seen
+    assert "?n0 wdt:P57 ?n1t ." in query
+    assert "COUNT(DISTINCT ?n1t) AS ?k" in query
+    assert "SUM(IF(?k = 1, 1, 0)) AS ?pool" in query
+    # The original completed-chain pattern is still what bounds the head population.
+    assert "?n0 wdt:P57 ?n1 ." in query
+
+
 @pytest.mark.network
 def test_the_screener_reaches_the_enumeration_endpoint():
     # Smoke only: that the query shape QLever is asked is one it answers, not what it returns.

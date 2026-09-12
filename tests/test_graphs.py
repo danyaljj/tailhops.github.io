@@ -7,7 +7,6 @@ import pytest
 
 from comptail.analysis import plots
 from comptail.analysis.stratification import axes_for
-from comptail.data.dataset import dump_graph_items, graph_from_dict, graph_to_dict, load_graph_items
 from comptail.data.graphs import (
     GRAPH_SPECS,
     Combinator,
@@ -25,6 +24,7 @@ from comptail.data.graphs import (
     winning_leg,
 )
 from comptail.data.schema import Entity, MultiHopItem, TwoHopItem
+from comptail.data.split import dump_graph_items, graph_from_dict, graph_to_dict, load_graph_items
 from comptail.data.validate import check_graph_item
 from comptail.eval import runner
 from comptail.eval.model import Generation

@@ -19,7 +19,8 @@ from comptail.analysis.stats import wilson
 from comptail.analysis.stratification import TAIL_Q, assign_scenarios, axes_for
 from comptail.config import DATA_DIR, WDQS_ENUM_TIMEOUT_S, WDQS_ENUM_URL
 from comptail.data import relgraph
-from comptail.data.chains import CHAIN_SPECS, ChainSpec
+from comptail.data.chains import CHAIN_SPECS, ChainSpec, predicate_path
+from comptail.data.progress import PhaseReporter, noop
 from comptail.data.schema import Entity
 from comptail.data.templated import _PREFIXES, _val, run_sparql
 from comptail.freq.pageviews import PageviewsClient
@@ -113,13 +114,17 @@ def bridge_concentration(
 
 
 def pool_size(spec: ChainSpec, session: requests.Session | None = None) -> tuple[int, int]:
-    """`(heads, unambiguous-gold heads)` — the second mirrors `items_from_rows`' single-gold
-    rule.
+    """`(heads, unambiguous-gold heads)` — the second now reads hop 0's TRUE Wikidata out-degree
+    over the head population, not just what a completed chain happened to show.
     """
     inner = f"SELECT DISTINCT ?n0 ?n1 {_answer_var(spec)} WHERE {{\n{_where(spec)}\n}}"
+    path0 = predicate_path(spec.relations[0])
     q = (
-        f"{_PREFIXES}\nSELECT (COUNT(*) AS ?heads) (SUM(IF(?c = 1, 1, 0)) AS ?pool)\nWHERE {{\n"
-        f"  {{ SELECT ?n0 (COUNT(*) AS ?c) WHERE {{ {{ {inner} }} }} GROUP BY ?n0 }}\n}}\n"
+        f"{_PREFIXES}\nSELECT (COUNT(*) AS ?heads) (SUM(IF(?k = 1, 1, 0)) AS ?pool)\nWHERE {{\n"
+        f"  {{ SELECT ?n0 (COUNT(DISTINCT ?n1t) AS ?k) WHERE {{\n"
+        f"    ?n0 {path0} ?n1t .\n"
+        f"    {{ {inner} }}\n"
+        f"  }} GROUP BY ?n0 }}\n}}\n"
     )
     row = _ask(q, session)[0]
     return int(_val(row, "heads") or 0), int(_val(row, "pool") or 0)
@@ -170,7 +175,8 @@ def colliding_head_fraction(
 
 
 def sample_titles(
-    spec: ChainSpec, rows_total: int, n: int, session: requests.Session | None = None
+    spec: ChainSpec, rows_total: int, n: int, session: requests.Session | None = None,
+    on_batch: Callable[[int, int], None] | None = None,
 ) -> list[tuple[str, ...]]:
     """Enwiki titles for `n` chains drawn across the whole result, which QLever orders by label
     rather than QID so the draw is popularity-neutral.
@@ -179,6 +185,8 @@ def sample_titles(
     per = max(1, -(-n // _SAMPLE_BATCHES))
     span = max(rows_total - per, 0)
     out: list[tuple[str, ...]] = []
+    if on_batch:
+        on_batch(0, _SAMPLE_BATCHES)
     for b in range(_SAMPLE_BATCHES):
         offset = round(b * span / max(_SAMPLE_BATCHES - 1, 1))
         q = (
@@ -189,18 +197,23 @@ def sample_titles(
             titles = tuple(_val(row, f"n{i}Title") or "" for i in spec.sitelink_indices)
             if all(titles):
                 out.append(titles)
+        if on_batch:
+            on_batch(b + 1, _SAMPLE_BATCHES)
     return out
 
 
-def pageview_frame(chains: list[tuple[str, ...]], client: PageviewsClient) -> pd.DataFrame:
+def pageview_frame(chains: list[tuple[str, ...]], client: PageviewsClient,
+                   on_row: Callable[[int, int], None] | None = None) -> pd.DataFrame:
     """One `pv_node{i}` column per measurable node, fetched cache-first."""
     cache: dict[str, int] = {}
     rows = []
-    for titles in chains:
+    for n, titles in enumerate(chains, start=1):
         for title in titles:
             if title not in cache:
                 cache[title] = client.views_for_entity(Entity(name=title, wiki_title=title))
         rows.append({f"pv_node{i}": cache[t] for i, t in enumerate(titles)})
+        if on_row:
+            on_row(n, len(chains))
     return pd.DataFrame(rows)
 
 
@@ -271,17 +284,31 @@ def screen_candidate(
     calibration: bool = False,
     session: requests.Session | None = None,
     client: PageviewsClient | None = None,
+    on_phase: PhaseReporter | None = None,
 ) -> CandidateReport:
     """Measure one skeleton end to end and gate it against the design contract."""
     owned = client is None
     client = client or PageviewsClient()
+    # A named step for whoever is drawing a progress bar; every CLI path leaves it None.
+    phase = on_phase or noop
     try:
+        # The four structural queries are named one by one rather than as a single "structure"
+        # step, since each is minutes on a heavy chain and a bar that cannot see the boundary
+        # between them cannot move for the length of all four.
+        phase("bridges")
         rows_total, bridges, top5 = bridge_concentration(spec, session)
+        phase("pool")
         heads, pool = pool_size(spec, session)
+        phase("answers")
         answers, top1_answer, entropy = answer_concentration(spec, session)
+        phase("collisions")
         colliding = colliding_head_fraction(spec, heads, session)
-        chains = sample_titles(spec, rows_total, sample_n, session)
-        df = pageview_frame(chains, client)
+        phase("sample")
+        chains = sample_titles(spec, rows_total, sample_n, session,
+                               on_batch=lambda d, n: phase("sample", d, n))
+        phase("pageviews", 0, len(chains))
+        df = pageview_frame(chains, client, on_row=lambda d, n: phase("pageviews", d, n))
+        phase("gates")
     finally:
         if owned:
             client.close()

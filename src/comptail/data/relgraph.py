@@ -504,6 +504,17 @@ def suggestable(props: Iterable[Property]) -> list[Property]:
     return [p for p in askable(props) if not discouraged_pid(p.pid)]
 
 
+# The reject reasons a build cannot survive at all, as against the priors below them, which state
+# what the property table EXPECTS and which a measurement is entitled to overrule — see "The
+# webapp" in CLAUDE.md.
+FATAL_REJECTS: frozenset[str] = frozenset({"nonentity_middle"})
+
+
+def fatal_reject(reason: str) -> bool:
+    """Whether a reject makes the chain unenumerable rather than merely unpromising."""
+    return reason in FATAL_REJECTS
+
+
 def reject_hop(a: Property, b: Property, inverse: set[tuple[str, str]], *,
                ladders: bool = False) -> str:
     """Why one ordered pair cannot be adjacent hops of a chain, empty when it can."""
@@ -721,9 +732,11 @@ def build_skeletons(
 # --- provisional templates ----------------------------------------------------
 # `pid -> (single-hop question, the noun phrase the next hop nests)`, hand-written for the
 # relations the shipped pools already ask about so a promoted skeleton reads the way they do.
+# An `of_phrase` not ending in "of {x}" is a verb/preposition-final relative clause and must use
+# "that {x}", or nesting it inside a deeper chain reads as an unmarked, garbled run-on.
 PHRASINGS: dict[str, tuple[str, str]] = {
     "P6": ("Who is the head of government of {x}?", "the head of government of {x}"),
-    "P17": ("What country is {x} in?", "the country {x} is in"),
+    "P17": ("What country is {x} in?", "the country that {x} is in"),
     "P19": ("Where was {x} born?", "the birthplace of {x}"),
     "P20": ("Where did {x} die?", "the place of death of {x}"),
     "P36": ("What is the capital of {x}?", "the capital of {x}"),
@@ -732,7 +745,7 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P57": ("Who directed {x}?", "the director of {x}"),
     "P58": ("Who wrote the screenplay for {x}?", "the screenwriter of {x}"),
     "P61": ("Who discovered or invented {x}?", "the discoverer of {x}"),
-    "P69": ("Where did {x} study?", "the school {x} attended"),
+    "P69": ("Where did {x} study?", "the school that {x} attended"),
     "P84": ("Who was the architect of {x}?", "the architect of {x}"),
     "P86": ("Who composed {x}?", "the composer of {x}"),
     "P98": ("Who edited {x}?", "the editor of {x}"),
@@ -758,20 +771,24 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P184": ("Who was the doctoral advisor of {x}?", "the doctoral advisor of {x}"),
     "P190": ("What town is twinned with {x}?", "the twin town of {x}"),
     "P194": ("What is the legislative body of {x}?", "the legislative body of {x}"),
-    "P205": ("What country is {x}'s drainage basin in?", "the basin country of {x}"),
-    "P206": ("What body of water is {x} located on?", "the body of water {x} is on"),
+    "P205": ("What country is the drainage basin of {x} in?", "the basin country of {x}"),
+    "P206": ("What body of water is {x} located on?", "the body of water that {x} is on"),
     "P237": ("What is the coat of arms of {x}?", "the coat of arms of {x}"),
     "P264": ("What record label released {x}?", "the label of {x}"),
     "P276": ("Where is {x} located?", "the location of {x}"),
     "P286": ("Who is the head coach of {x}?", "the head coach of {x}"),
     "P287": ("Who designed {x}?", "the designer of {x}"),
     "P344": ("Who was the cinematographer of {x}?", "the cinematographer of {x}"),
-    "P361": ("What is {x} part of?", "the whole {x} belongs to"),
+    "P361": ("What is {x} part of?", "the whole that {x} belongs to"),
     "P403": ("What body of water does {x} flow into?", "the mouth of {x}"),
     "P407": ("What language is {x} written in?", "the language of {x}"),
+    # A verb-phrase label ("shares border with"), not a noun phrase — the naive fallback frame
+    # reads as "the shares border with of {x}", so this gets its own entry rather than a generic
+    # grammar rewrite.
+    "P47": ("What country does {x} border?", "the country bordering {x}"),
     "P488": ("Who is the chairperson of {x}?", "the chairperson of {x}"),
     "P449": ("What network originally aired {x}?", "the network of {x}"),
-    "P463": ("What is {x} a member of?", "the organization {x} belongs to"),
+    "P463": ("What is {x} a member of?", "the organization that {x} belongs to"),
     "P495": ("What country is {x} from?", "the country of origin of {x}"),
     "P527": ("What are the parts of {x}?", "a part of {x}"),
     "P551": ("Where does {x} live?", "the residence of {x}"),
@@ -783,18 +800,50 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P800": ("What is {x} best known for?", "the notable work of {x}"),
     "P937": ("Where did {x} work?", "the work location of {x}"),
     "P610": ("What is the highest point of {x}?", "the highest point of {x}"),
-    "P1001": ("What jurisdiction does {x} apply to?", "the jurisdiction {x} applies to"),
+    "P1001": ("What jurisdiction does {x} apply to?", "the jurisdiction that {x} applies to"),
     "P1037": ("Who directs {x}?", "the director of {x}"),
     "P1308": ("Who holds the office of {x}?", "the holder of the office of {x}"),
     "P1313": ("What office does the head of government of {x} hold?",
               "the office of the head of government of {x}"),
-    "P1376": ("What is {x} the capital of?", "the place {x} is the capital of"),
-    "P1441": ("What work does {x} appear in?", "the work {x} appears in"),
+    "P1376": ("What is {x} the capital of?", "the place that {x} is the capital of"),
+    "P1441": ("What work does {x} appear in?", "the work that {x} appears in"),
     "P13602": ("What album or EP is the single {x} taken from?",
-               "the album the single {x} is taken from"),
-    "P2341": ("Where is {x} indigenous to?", "the region {x} is indigenous to"),
+               "the album that the single {x} is taken from"),
+    "P2341": ("Where is {x} indigenous to?", "the region that {x} is indigenous to"),
     "P2936": ("What language is used in {x}?", "the language used in {x}"),
-    "P1889": ("What is {x} different from?", "the entity {x} is confused with"),
+    "P1889": ("What is {x} different from?", "the entity that {x} is confused with"),
+    # Added for the metapath-mined 10-hop specs in chains.py, same hand-written convention.
+    "P22": ("Who is the father of {x}?", "the father of {x}"),
+    "P25": ("Who is the mother of {x}?", "the mother of {x}"),
+    "P26": ("Who is the spouse of {x}?", "the spouse of {x}"),
+    # Added for the metapath-mined human-social-graph specs (hop 8/9, 2026-08-30).
+    "P40": ("Who is the child of {x}?", "the child of {x}"),
+    "P3373": ("Who is the sibling of {x}?", "the sibling of {x}"),
+    "P1066": ("Who is the teacher of {x}?", "the teacher of {x}"),
+    "P3342": ("Who is the significant person of {x}?", "the significant person of {x}"),
+    "P737": ("Who influenced {x}?", "the influencer of {x}"),
+    "P1412": ("What languages does {x} speak, write, or sign?", "the languages of {x}"),
+    "P2550": ("What is {x} a recording or performance of?",
+              "the work that {x} is a recording or performance of"),
+    "P1877": ("Whose work is {x} after?", "the person whose work {x} is after"),
+    "P27": ("What is the country of citizenship of {x}?", "the country of citizenship of {x}"),
+    "P35": ("Who is the head of state of {x}?", "the head of state of {x}"),
+    "P65": ("Where was {x} discovered?", "the site where {x} was discovered"),
+    "P163": ("What is the flag of {x}?", "the flag of {x}"),
+    "P166": ("What award was received by {x}?", "the award received by {x}"),
+    "P179": ("What series is {x} part of?", "the series that {x} is part of"),
+    "P421": ("What time zone is {x} located in?", "the time zone that {x} is located in"),
+    "P708": ("What diocese is {x} part of?", "the diocese that {x} is part of"),
+    "P840": ("Where is {x} set?", "the setting of {x}"),
+    "P1018": ("What is the regulatory body of {x}?", "the regulatory body of {x}"),
+    "P1038": ("Who is a relative of {x}?", "a relative of {x}"),
+    "P1365": ("What did {x} replace?", "the entity that {x} replaced"),
+    "P1366": ("What replaced {x}?", "the entity that replaced {x}"),
+    "P1830": ("What does {x} own?", "something owned by {x}"),
+    "P1906": ("What office does the head of state of {x} hold?",
+              "the office of the head of state of {x}"),
+    "P2541": ("What is the operating area of {x}?", "the operating area of {x}"),
+    "P3602": ("What election did {x} run in?", "the election that {x} ran in"),
 }
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -806,7 +855,7 @@ _NAME_STOPWORDS = frozenset(
 
 def slug(text: str) -> str:
     """A label as ONE lowercase token, since a node name with an underscore would inflate the hop
-    count the dataset slug states.
+    count the split slug states.
     """
     words = [w for w in _SLUG_RE.sub(" ", text.lower()).split() if w]
     kept = [w for w in words if w not in _NAME_STOPWORDS] or words
@@ -814,17 +863,34 @@ def slug(text: str) -> str:
     return f"n{out}" if out[0].isdigit() else out
 
 
-def phrasing(prop: Property) -> tuple[str, str]:
-    """The hand-written phrasing for a relation, or a generic one flagged by its own wording."""
+# Object-class share above which the generic fallback asks "who" rather than "what".
+HUMAN_FALLBACK_THRESHOLD = 0.5
+
+
+def _human_dominated(obj_sig: dict[str, int] | None) -> bool:
+    """Whether a property's OBJECT side is mostly Q5 (human), read from its measured signature."""
+    counts = obj_sig or {}
+    total = sum(counts.values())
+    return bool(total) and counts.get("Q5", 0) / total >= HUMAN_FALLBACK_THRESHOLD
+
+
+def phrasing(prop: Property, obj_sig: dict[str, int] | None = None) -> tuple[str, str]:
+    """The hand-written phrasing for a relation, or a generic one whose who/what reads off the
+    measured object class signature rather than a curated PID list.
+    """
+    if prop.pid in PHRASINGS:
+        return PHRASINGS[prop.pid]
     # A brace in a label would be read as a placeholder by every template it lands in.
     label = prop.label.replace("{", "").replace("}", "")
     # Many labels are already possessive ("subclass of"), which the generic frame repeats.
     label = re.sub(r"\s+of$", "", label).strip() or prop.pid
-    return PHRASINGS.get(prop.pid, (f"What is the {label} of {{x}}?", f"the {label} of {{x}}"))
+    verb = "Who" if _human_dominated(obj_sig) else "What"
+    return f"{verb} is the {label} of {{x}}?", f"the {label} of {{x}}"
 
 
 def spec_from_skeleton(
     skel: Skeleton, props: dict[str, Property], class_labels: dict[str, str],
+    obj_sigs: Signature | None = None,
 ) -> ChainSpec:
     """A screenable `ChainSpec` for a skeleton, whose templates are PROVISIONAL — the screener
     never renders one, so they must be reviewed before the pool is built.
@@ -839,7 +905,7 @@ def spec_from_skeleton(
             candidate += "2"
         names.append(candidate)
 
-    asks = [phrasing(p) for p in chain]
+    asks = [phrasing(p, (obj_sigs or {}).get(p.pid)) for p in chain]
     sub_q = [asks[i][0].format(x=f"{{{names[i]}}}") for i in range(len(chain))]
     # The composed question nests each hop's noun phrase inside the next hop's question.
     phrase = f"{{{names[0]}}}"

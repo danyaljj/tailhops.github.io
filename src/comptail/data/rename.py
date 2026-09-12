@@ -85,9 +85,9 @@ class Move:
     dst: Path
 
 
-def _variant_suffix(dataset: str) -> str:
+def _variant_suffix(split: str) -> str:
     """The filename tail a subset carries inside its pool directory."""
-    variant = variant_of(dataset)
+    variant = variant_of(split)
     return f"_{variant}" if variant else ""
 
 
@@ -133,7 +133,7 @@ def plan_flat_files(data_dir: Path) -> list[Move]:
 
 
 def plan_results(data_dir: Path) -> list[Move]:
-    """Each sweep directory into `results/{model}/{n}-hop/{dataset}/`."""
+    """Each sweep directory into `results/{model}/{n}-hop/{split}/`."""
     moves: list[Move] = []
     root = data_dir / RESULTS_DIRNAME
     if not root.is_dir():
@@ -243,7 +243,7 @@ def rewrite_json_lines(path: Path) -> int:
 
 
 def _swap_item_id(value: object) -> object:
-    """One `{dataset}-{qid}` id with its retired prefix replaced."""
+    """One `{split}-{qid}` id with its retired prefix replaced."""
     if not isinstance(value, str) or "-" not in value:
         return value
     head, _, rest = value.partition("-")

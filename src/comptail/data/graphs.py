@@ -1,4 +1,4 @@
-"""Templated parallel-composition datasets: legs that meet at a rendezvous, plus a rule for which
+"""Templated parallel-composition splits: legs that meet at a rendezvous, plus a rule for which
 node is the answer.
 """
 
@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from comptail.data.dataset import dump_graph_items, load_multihop_items
 from comptail.data.naming import RESERVED_TOKENS, check_graph_tag
 from comptail.data.paths import items_path
 from comptail.data.schema import Entity, GraphItem, MultiHopItem
+from comptail.data.split import dump_graph_items, load_multihop_items
 
 # The composed question's label, shared with the chain runner so one reader handles both shapes.
 FULL_HOP = "full"
@@ -34,7 +34,7 @@ class Combinator(Enum):
 
     @property
     def tag(self) -> str:
-        """The one lowercase token this combinator contributes to a dataset slug."""
+        """The one lowercase token this combinator contributes to a split slug."""
         return {"compare": "cmp", "intersect": "isect", "join": "join"}[self.value]
 
 
@@ -125,7 +125,7 @@ class GraphSpec:
 
     @property
     def key(self) -> str:
-        """The dataset slug — the combinator, its leg count, then each distinct source pool."""
+        """The split slug — the combinator, its leg count, then each distinct source pool."""
         pools = list(dict.fromkeys(leg.pool for leg in self.legs))
         return f"{self.combinator.tag}{self.n_legs}_" + "_".join(pools)
 
@@ -425,7 +425,7 @@ _SCHOOL_YEAR_COMPARE_3 = GraphSpec(
     ),
 )
 
-# The leg count is part of the slug, so two widths over one pool are two datasets.
+# The leg count is part of the slug, so two widths over one pool are two splits.
 GRAPH_SPECS: dict[str, GraphSpec] = {
     spec.key: spec for spec in (_SCHOOL_YEAR_COMPARE, _SCHOOL_YEAR_COMPARE_3)
 }

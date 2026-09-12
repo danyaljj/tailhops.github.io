@@ -10,8 +10,8 @@ import sys
 from dataclasses import replace
 
 from comptail.config import DATA_DIR
-from comptail.data.dataset import dump_items, load_items
 from comptail.data.schema import Entity, TwoHopItem
+from comptail.data.split import dump_items, load_items
 from comptail.data.templated import SCHEMAS, _is_bare_qid
 
 

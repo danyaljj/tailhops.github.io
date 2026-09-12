@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Well-formedness audit for templated `TwoHopItem` jsonl datasets, exiting non-zero on any hard
+"""Well-formedness audit for templated `TwoHopItem` jsonl splits, exiting non-zero on any hard
 error
 so it can gate a build.
 """

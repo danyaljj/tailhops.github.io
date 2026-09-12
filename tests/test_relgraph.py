@@ -9,6 +9,7 @@ from comptail.data import relgraph
 from comptail.data.chains import CHAIN_SPECS
 from comptail.data.relgraph import (
     MIN_EST_POOL_FOR_EXTENSION,
+    PHRASINGS,
     ChainTerms,
     Property,
     Skeleton,
@@ -114,6 +115,18 @@ def test_a_relation_with_too_few_distinct_values_has_no_axis_to_stratify(graph):
     props, *_ = graph
     narrow = _prop("P0", "x", objs=900)
     assert reject_hop(props["P57"], narrow, set()) == "low_diversity"
+
+
+def test_only_an_unenumerable_reject_is_fatal_and_every_prior_can_be_overruled(graph):
+    # The priors state what the property table EXPECTS; only a literal mid-chain makes the
+    # enumeration empty by construction, and it is the one a caller may not waive.
+    from comptail.data.relgraph import fatal_reject
+
+    assert fatal_reject("nonentity_middle")
+    for prior in ("low_diversity", "multi_valued", "thin_property", "not_measured",
+                  "same_property", "inverse_pair", "no_composition",
+                  "unaskable:P910:wikipedia_internal"):
+        assert not fatal_reject(prior)
 
 
 def test_an_uncounted_property_is_rejected_rather_than_scored_from_zeros(graph):
@@ -259,7 +272,31 @@ def test_a_prefix_question_truncates_before_its_own_hop_nests_the_phrase(graph):
     spec = spec_from_skeleton(skel, props, {"Q11424": "film"})
     assert spec.prefix_q_tmpls == ("Where did the director of {film} study?",)
     assert spec.question_tmpl == (
-        "In what year was the school the director of {film} attended founded?")
+        "In what year was the school that the director of {film} attended founded?")
+
+
+def test_every_relative_clause_of_phrase_carries_an_explicit_marker():
+    # {x} at the end of the phrase (a noun phrase, or a passive/participial "... by/in {x}") is
+    # unambiguous when nested; {x} mid-phrase needs an explicit "that"/"where" or nesting it
+    # produces an unmarked, garbled run-on once two or more stack in one chain.
+    for pid, (_, of) in PHRASINGS.items():
+        if not of.endswith("{x}"):
+            assert "that " in of or "where " in of, (
+                f"{pid}: {of!r} needs an explicit relative pronoun")
+
+
+def test_stacked_relative_clauses_stay_readable_when_nested_four_deep():
+    # P17 and P1001 are both verb-final ("... is in", "... applies to"); nested together without
+    # "that" this chain produced exactly the garbled run-on a reviewer flagged as unreadable.
+    props = {p: _prop(p, label) for p, label in
+              (("P840", "setting"), ("P17", "country"), ("P163", "flag"),
+               ("P1001", "jurisdiction"))}
+    skel = _skel("P840>P17>P163>P1001", n_hops=4)
+    spec = spec_from_skeleton(skel, props, {})
+    assert spec.question_tmpl == (
+        "What jurisdiction does the flag of the country that the setting of {entity} is in "
+        "apply to?"
+    )
 
 
 def test_a_generated_spec_satisfies_the_leak_guards_it_is_constructed_through(graph):
@@ -269,6 +306,14 @@ def test_a_generated_spec_satisfies_the_leak_guards_it_is_constructed_through(gr
     built = [spec_from_skeleton(s, props, labels)
              for s in build_skeletons(props, obj, subj, sizes, set(), extend_top=10) if s.viable]
     assert built and all(s.node_names[0] in s.question_tmpl for s in built)
+
+
+def test_spec_from_skeleton_threads_the_object_signature_into_the_who_vs_what_fallback():
+    # P9999 has no PHRASINGS entry, so the generic frame's who/what must read the passed signature.
+    skel = _skel("P9999", n_hops=1, head_class="Q5")
+    props = {"P9999": _prop("P9999", "life partner")}
+    spec = spec_from_skeleton(skel, props, {"Q5": "human"}, {"P9999": {"Q5": 90, "Q1": 10}})
+    assert spec.question_tmpl == "Who is the life partner of {human}?"
 
 
 def test_an_unlabelled_head_class_still_yields_a_usable_placeholder(graph):
@@ -282,6 +327,32 @@ def test_a_property_without_a_hand_phrasing_falls_back_to_a_generic_one():
     ask, of = phrasing(Property("P4242", "favourite colour", "WikibaseItem"))
     assert ask == "What is the favourite colour of {x}?"
     assert of == "the favourite colour of {x}"
+
+
+def test_a_human_dominated_object_signature_asks_who_not_what():
+    prop = Property("P9999", "life partner", "WikibaseItem")
+    ask, of = phrasing(prop, {"Q5": 90, "Q1": 10})
+    assert ask == "Who is the life partner of {x}?"
+    assert of == "the life partner of {x}"
+
+
+def test_a_non_human_object_signature_still_asks_what():
+    prop = Property("P9999", "operating system", "WikibaseItem")
+    ask, _ = phrasing(prop, {"Q5": 1, "Q1": 99})
+    assert ask == "What is the operating system of {x}?"
+
+
+def test_a_hand_phrasing_wins_over_the_signature():
+    # P26 (spouse) has no PHRASINGS entry of its own in this test's small property table, so a
+    # property that DOES have one must ignore the signature entirely.
+    ask, _ = phrasing(Property("P19", "place of birth", "WikibaseItem"), {"Q5": 100})
+    assert ask == PHRASINGS["P19"][0]
+
+
+def test_p47_has_its_own_phrasing_rather_than_the_naive_verb_phrase_frame():
+    ask, of = phrasing(Property("P47", "shares border with", "WikibaseItem"))
+    assert ask == "What country does {x} border?"
+    assert of == "the country bordering {x}"
 
 
 def test_a_label_that_is_already_possessive_does_not_repeat_the_of():

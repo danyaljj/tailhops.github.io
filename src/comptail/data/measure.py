@@ -10,16 +10,18 @@ import math
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 import requests
 
 from comptail.data import qlimit, relgraph, screen
 from comptail.data.chains import ChainSpec
+from comptail.data.progress import PhaseReporter, noop
 from comptail.data.relgraph import Property, Skeleton
 from comptail.data.screen import (
     MAX_COLLIDING_HEAD_FRAC,
@@ -81,10 +83,13 @@ MEASURED_FIELDS = tuple(f.name for f in fields(Measurement))
 
 
 def measure_chain(spec: ChainSpec, session: requests.Session | None = None, *,
-                  min_pool: int = 0, min_answers: int = 0, min_top1: float = 0.0) -> Measurement:
+                  min_pool: int = 0, min_answers: int = 0, min_top1: float = 0.0,
+                  on_phase: PhaseReporter | None = None) -> Measurement:
     """Run the screener's structural queries against QLever, the later ones skipped when a floor
     already rules the chain out.
     """
+    # A named step for whoever is drawing a progress bar; every CLI path leaves it None.
+    phase = on_phase or noop
     start = time.time()
     stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     relations = ">".join(spec.relations)
@@ -98,16 +103,20 @@ def measure_chain(spec: ChainSpec, session: requests.Session | None = None, *,
     try:
         # The two cheap counts go first, so a chain failing a floor never pays for the GROUP BY
         # that `bridge_concentration` is.
+        phase("pool")
         heads, pool = screen.pool_size(spec, session)
         if min_pool and pool < min_pool:
             return _partial(heads=heads, pool=pool)
+        phase("answers")
         answers, top1, entropy = screen.answer_concentration(spec, session)
         if min_answers and answers < min_answers:
             return _partial(heads=heads, pool=pool, answers=answers, top1=top1, entropy=entropy)
         # A pool one answer carries is a guessing floor, so it never pays for the last two either.
         if min_top1 and top1 >= min_top1:
             return _partial(heads=heads, pool=pool, answers=answers, top1=top1, entropy=entropy)
+        phase("bridges")
         rows, bridges, top5 = screen.bridge_concentration(spec, session)
+        phase("collisions")
         colliding = screen.colliding_head_fraction(spec, heads, session)
     except Exception as exc:  # noqa: BLE001 — an endpoint failure is a recorded row, not an abort
         return Measurement(relations=relations, seconds=time.time() - start, measured_at=stamp,
@@ -208,6 +217,20 @@ def load_all_measurements(
             if _supersedes(m, out.get(key)):
                 out[key] = m
     return out
+
+
+def seconds_by_hops(rows: Iterable[Measurement]) -> dict[int, tuple[float, int]]:
+    """The median wall seconds a full measurement took at each chain length, with how many entries
+    stand behind each, since what this job costs is set by the chain's depth and not by a constant.
+    """
+    by: dict[int, list[float]] = {}
+    for m in rows:
+        # A partial ran fewer than four queries and an errored one gave up, so neither times the
+        # job the webapp actually runs.
+        if m.error or m.partial or m.seconds <= 0:
+            continue
+        by.setdefault(len(m.relations.split(">")), []).append(m.seconds)
+    return {hops: (median(v), len(v)) for hops, v in by.items()}
 
 
 def _migrate_header(path: Path) -> None:

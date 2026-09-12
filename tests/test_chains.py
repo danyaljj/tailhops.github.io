@@ -21,7 +21,7 @@ from comptail.data.chains import (
 from comptail.data.chains import (
     FILM_DIRECTOR_BIRTHPLACE_SPEC as FILM_SPEC,
 )
-from comptail.data.dataset import (
+from comptail.data.split import (
     dump_multihop_items,
     load_multihop_items,
     multihop_from_dict,
@@ -433,7 +433,7 @@ def test_the_rendered_qualifier_is_stored_so_the_surface_can_be_reproduced():
     # Without it the validator's template round trip cannot re-render a qualifier-bearing head.
     item = row_to_item(_film("Cape Fear", "J. Lee Thompson", "Bristol"), FILM_SPEC)
     assert item is not None and item.head_qualifier == "1962"
-    from comptail.data.dataset import multihop_from_dict, multihop_to_dict
+    from comptail.data.split import multihop_from_dict, multihop_to_dict
     assert multihop_from_dict(multihop_to_dict(item)).head_qualifier == "1962"
 
 
@@ -519,7 +519,7 @@ def test_an_author_born_in_the_capital_is_dropped_as_an_identity_hop():
 
 
 def test_a_chain_whose_nodes_all_differ_survives_the_vacuous_screen():
-    # Every other pool is unaffected, so the screen costs the existing datasets nothing.
+    # Every other pool is unaffected, so the screen costs the existing splits nothing.
     item = row_to_item(_row("Zipper", "Whitcomb Judson", "Knox College", "1837-01-01"),
                        INVENTION_SCHOOL_SPEC)
     assert item is not None
@@ -583,10 +583,15 @@ def test_a_nodes_sitelink_and_label_lines_sit_right_after_it_is_bound():
 
 
 def test_the_shipped_specs_are_unchanged_by_the_new_field():
+    # A handful of specs registered 2026-08-30 deliberately restrict sitelink_nodes on deep
+    # (>=5-hop) chains to keep QLever's query plan fast, per this repo's own documented
+    # convention -- every other shipped spec still defaults to checking every entity node.
     from comptail.data.chains import CHAIN_SPECS
     for spec in CHAIN_SPECS.values():
-        assert spec.sitelink_nodes == ()
-        assert spec.sitelink_indices == tuple(range(spec.n_entity_nodes))
+        if spec.sitelink_nodes:
+            assert spec.n_hops >= 5
+        else:
+            assert spec.sitelink_indices == tuple(range(spec.n_entity_nodes))
 
 
 # --- the whole build, which the CLI and the webapp both run through -------------
@@ -604,10 +609,13 @@ def _build_rows():
 def test_the_build_runs_every_screen_and_records_what_each_one_removed(monkeypatch):
     monkeypatch.setattr(chains, "fetch_rows", lambda *a, **k: _build_rows())
     monkeypatch.setattr(chains, "discovered_head_qids", lambda *a, **k: {"Q21"})
+    monkeypatch.setattr(chains, "true_ambiguous_hops", lambda *a, **k: {})
     build = chains.build_pool(INVENTION_SCHOOL_SPEC)
     assert (build.n_rows, build.n_heads, build.n_gold) == (3, 3, 3)
     removed = {s.name: s.removed for s in build.screens}
-    assert removed == {"discoveries": 1, "vacuous": 0, "eponyms": 1, "collisions": 0}
+    assert removed == {
+        "true_ambiguous_gold": 0, "discoveries": 1, "vacuous": 0, "eponyms": 1, "collisions": 0,
+    }
     assert [i.head.name for i in build.items] == ["Zipper"]
     # Every screen's sentence is the one the CLI prints, so a build reads the same in both places.
     assert any("dropped 1 discovered heads" in line for line in build.lines)
@@ -617,9 +625,96 @@ def test_the_build_runs_every_screen_and_records_what_each_one_removed(monkeypat
 def test_a_screen_the_build_is_told_to_keep_does_not_run(monkeypatch):
     monkeypatch.setattr(chains, "fetch_rows", lambda *a, **k: _build_rows())
     monkeypatch.setattr(chains, "discovered_head_qids", lambda *a, **k: {"Q21"})
+    monkeypatch.setattr(chains, "true_ambiguous_hops", lambda *a, **k: {})
     build = chains.build_pool(INVENTION_SCHOOL_SPEC, keep={"eponyms", "discoveries"})
-    assert {s.name for s in build.screens} == {"vacuous", "collisions"}
+    assert {s.name for s in build.screens} == {"true_ambiguous_gold", "vacuous", "collisions"}
     assert len(build.items) == 3
+
+
+# --- true out-degree ambiguity, catching what a completed join hides ------------
+def test_drop_true_ambiguous_removes_a_hop_flagged_by_true_out_degree():
+    item = row_to_item(_row("Zipper", "Whitcomb Judson", "Knox College", "1837-01-01"),
+                       INVENTION_SCHOOL_SPEC)
+    assert item is not None
+    kept, dropped = chains.drop_true_ambiguous([item], {1: {"Q2"}})  # inventor Q2 flagged at hop 1
+    assert kept == [] and dropped == [item]
+
+
+def test_drop_true_ambiguous_keeps_an_item_no_hop_flags():
+    item = row_to_item(_row("Zipper", "Whitcomb Judson", "Knox College", "1837-01-01"),
+                       INVENTION_SCHOOL_SPEC)
+    assert item is not None
+    kept, dropped = chains.drop_true_ambiguous([item], {1: {"Q99"}})
+    assert kept == [item] and dropped == []
+
+
+def test_a_survivorship_ambiguity_invisible_to_items_from_rows_is_caught_by_true_out_degree():
+    """Reproduces the Charles-III/Diana pattern: only the branch that completes every later hop
+    is ever returned as a row, so `items_from_rows` alone cannot see the sibling branch that
+    silently failed to complete — the true-out-degree check catches it independently.
+    """
+    row = _row("Zipper", "Whitcomb Judson", "Knox College", "1837-01-01", inventor_qid="Q99991")
+    items = items_from_rows([row], INVENTION_SCHOOL_SPEC)
+    assert [i.nodes[1].qid for i in items] == ["Q99991"]
+    kept, dropped = chains.drop_true_ambiguous(items, {1: {"Q99991"}})
+    assert kept == [] and len(dropped) == 1
+
+
+def test_true_out_degree_ambiguous_flags_a_source_with_more_than_one_value(monkeypatch):
+    seen = []
+
+    def _fake(query, **kw):
+        seen.append(query)
+        return [{"s": {"type": "uri", "value": ENT + "Q99991"}}]
+
+    monkeypatch.setattr(chains, "run_sparql", _fake)
+    out = chains.true_out_degree_ambiguous("P26", ["Q99991", "Q99992"])
+    assert out == {"Q99991"}
+    (query,) = seen
+    assert "VALUES ?s { wd:Q99991 wd:Q99992 }" in query
+    assert "?s wdt:P26 ?o ." in query
+    assert "GROUP BY ?s" in query
+    assert "FILTER(?k > 1)" in query
+
+
+def test_true_out_degree_ambiguous_embeds_a_property_path(monkeypatch):
+    seen = []
+    monkeypatch.setattr(chains, "run_sparql", lambda q, **kw: seen.append(q) or [])
+    chains.true_out_degree_ambiguous("P17/P36", ["Q1"])
+    assert "?s wdt:P17/wdt:P36 ?o ." in seen[0]
+
+
+def test_true_out_degree_ambiguous_chunks_a_large_qid_list(monkeypatch):
+    seen = []
+    monkeypatch.setattr(chains, "run_sparql", lambda q, **kw: seen.append(q) or [])
+    qids = [f"Q{i}" for i in range(chains._DEGREE_CHUNK + 1)]
+    chains.true_out_degree_ambiguous("P26", qids)
+    assert len(seen) == 2
+
+
+def test_true_ambiguous_hops_queries_each_hop_over_its_own_source_qids(monkeypatch):
+    item = row_to_item(_row("Zipper", "Whitcomb Judson", "Knox College", "1837-01-01"),
+                       INVENTION_SCHOOL_SPEC)
+    assert item is not None
+    seen = []
+
+    def _fake(relation, qids, session=None):
+        seen.append((relation, sorted(qids)))
+        return set()
+
+    monkeypatch.setattr(chains, "true_out_degree_ambiguous", _fake)
+    chains.true_ambiguous_hops(INVENTION_SCHOOL_SPEC, [item])
+    assert seen == [("P61", ["Q1"]), ("P69", ["Q2"]), ("P571", ["Q3"])]
+
+
+def test_a_true_out_degree_ambiguity_is_reported_and_removed_by_the_build(monkeypatch):
+    monkeypatch.setattr(chains, "fetch_rows", lambda *a, **k: _build_rows())
+    monkeypatch.setattr(chains, "discovered_head_qids", lambda *a, **k: set())
+    monkeypatch.setattr(chains, "true_ambiguous_hops", lambda spec, items, **k: {1: {"Q2"}})
+    build = chains.build_pool(INVENTION_SCHOOL_SPEC)
+    screen = next(s for s in build.screens if s.name == "true_ambiguous_gold")
+    assert screen.removed == 1
+    assert "Zipper" not in [i.head.name for i in build.items]
 
 
 def test_a_screen_nobody_can_keep_is_a_typo_rather_than_a_silent_full_build(monkeypatch):

@@ -1,4 +1,4 @@
-"""Templated 2-hop dataset construction: a fixed question template over SPARQL-enumerated Wikidata
+"""Templated 2-hop split construction: a fixed question template over SPARQL-enumerated Wikidata
 chains, so accuracy differences track entity popularity rather than phrasing.
 """
 
@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import requests
 
@@ -20,16 +21,19 @@ from comptail.config import (
     WDQS_URL,
     WDQS_USER_AGENT,
 )
-from comptail.data.dataset import dump_items
-from comptail.data.naming import DEFAULT_DATASET, check_node_names, slug_from_nodes
+from comptail.data.naming import DEFAULT_SPLIT, check_node_names, slug_from_nodes
 from comptail.data.paths import items_path
 from comptail.data.schema import Entity, TwoHopItem
+from comptail.data.split import dump_items
 
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 _MAX_RETRIES = 5
 _ENWIKI = "https://en.wikipedia.org/"
 # Past this query length, switch GET -> POST to stay under endpoint URI limits.
 _POST_THRESHOLD_CHARS = 2000
+# Bytes per streamed read when a caller is counting rows, big enough that the count costs nothing
+# and small enough that a bar moves several times a second.
+_STREAM_CHUNK_BYTES = 1 << 16
 # Entities per alias query: bounds the VALUES block independently of chain batch size.
 _ALIAS_CHUNK = 1500
 
@@ -70,7 +74,7 @@ class ChainSchema:
 
     @property
     def key(self) -> str:
-        """The dataset slug, which is the chain itself — see "Conventions & gotchas"."""
+        """The split slug, which is the chain itself — see "Conventions & gotchas"."""
         return slug_from_nodes(self.node_names)
 
     @property
@@ -262,6 +266,35 @@ def items_from_bindings(bindings: Iterable[dict], schema: ChainSchema) -> list[T
 
 
 # --- network -----------------------------------------------------------------
+def _count_rows(resp: requests.Response, row_key: str,
+                on_rows: Callable[[int], None]) -> str:
+    """Read a result body as it arrives, counting rows by the one variable every row binds, so a
+    long enumeration reports what it has fetched instead of nothing at all.
+    """
+    token = f'"{row_key}"'.encode()
+    # Counting starts after the result header, which names every selected variable and would
+    # otherwise read as one extra row.
+    marker = b'"bindings"'
+    chunks: list[bytes] = []
+    rows, tail, counting = 0, b"", False
+    for chunk in resp.iter_content(chunk_size=_STREAM_CHUNK_BYTES):
+        chunks.append(chunk)
+        # The carried tail is one byte SHORT of what is being looked for, so a token split across
+        # two chunks is counted once and one lying wholly inside the tail cannot be counted twice.
+        window = tail + chunk
+        if not counting:
+            at = window.find(marker)
+            if at < 0:
+                tail = window[-(len(marker) - 1):]
+                continue
+            counting = True
+            window = window[at + len(marker):]
+        rows += window.count(token)
+        tail = window[-(len(token) - 1):]
+        on_rows(rows)
+    return b"".join(chunks).decode("utf-8")
+
+
 def run_sparql(
     query: str,
     url: str = WDQS_URL,
@@ -269,11 +302,16 @@ def run_sparql(
     timeout_s: float = WDQS_TIMEOUT_S,
     session: requests.Session | None = None,
     retries: int = _MAX_RETRIES,
+    on_rows: Callable[[int], None] | None = None,
+    row_key: str = "",
 ) -> list[dict]:
     """Run a SPARQL SELECT and return the raw bindings, switching GET -> POST for long queries."""
     import time
 
     sess = session or requests.Session()
+    # Streaming exists only to count rows for a progress bar, so a caller that wants none takes
+    # exactly the request it always took.
+    stream = bool(on_rows and row_key)
     headers = {"User-Agent": user_agent, "Accept": "application/sparql-results+json"}
     post = len(query) > _POST_THRESHOLD_CHARS
     backoff = 1.0
@@ -283,7 +321,7 @@ def run_sparql(
         try:
             if post:
                 resp = sess.post(
-                    url, data={"query": query}, headers=headers, timeout=timeout_s
+                    url, data={"query": query}, headers=headers, timeout=timeout_s, stream=stream
                 )
             else:
                 resp = sess.get(
@@ -291,6 +329,7 @@ def run_sparql(
                     params={"query": query, "format": "json"},
                     headers=headers,
                     timeout=timeout_s,
+                    stream=stream,
                 )
         except requests.exceptions.RequestException:
             if attempt >= retries:
@@ -300,9 +339,13 @@ def run_sparql(
             continue
         if resp.status_code not in _RETRY_STATUSES:
             resp.raise_for_status()
-            # A slow query can return a truncated 200 whose body fails to parse; retry it.
+            # A slow query can return a truncated 200 whose body fails to parse; retry it, a
+            # half-decoded stream included, since UnicodeDecodeError is a ValueError.
             try:
-                return resp.json()["results"]["bindings"]
+                if stream and on_rows:
+                    body = _count_rows(resp, row_key, on_rows)
+                    return cast(list[dict], json.loads(body)["results"]["bindings"])
+                return cast(list[dict], resp.json()["results"]["bindings"])
             except (ValueError, KeyError):
                 if attempt >= retries:
                     raise
@@ -390,13 +433,22 @@ WHERE {{
 """
 
 
-def _alias_map_qlever(qids: Iterable[str], session: requests.Session | None) -> dict[str, str]:
+def _alias_map_qlever(
+    qids: Iterable[str],
+    session: requests.Session | None,
+    on_batch: Callable[[int, int], None] | None = None,
+) -> dict[str, str]:
     """``{qid: "alias1, alias2, …"}`` from QLever, queried per entity so aliases stay linear rather
     than a cross product.
     """
     qids = list(qids)
     out: dict[str, str] = {}
-    for i in range(0, len(qids), _ALIAS_CHUNK):
+    # The batch count is the caller's progress denominator, reported before the first query so a
+    # bar knows the size of the phase it is entering.
+    batches = -(-len(qids) // _ALIAS_CHUNK)
+    if on_batch:
+        on_batch(0, batches)
+    for n, i in enumerate(range(0, len(qids), _ALIAS_CHUNK), start=1):
         chunk = qids[i : i + _ALIAS_CHUNK]
         values = " ".join(f"wd:{q}" for q in chunk)
         query = _PREFIXES + f"""
@@ -412,6 +464,8 @@ SELECT ?e (GROUP_CONCAT(DISTINCT ?a; separator=", ") AS ?alt) WHERE {{
             alt = _val(r, "alt")
             if qid and alt:
                 out[qid] = alt
+        if on_batch:
+            on_batch(n, batches)
     return out
 
 
@@ -480,7 +534,7 @@ def build_items_diverse(
     """
     from collections import defaultdict
 
-    from comptail.data.dataset import item_to_dict, load_items
+    from comptail.data.split import item_to_dict, load_items
 
     sess = session or requests.Session()
     out_path = Path(out_path) if out_path is not None else None
@@ -561,7 +615,7 @@ def build_items_diverse(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--schema", choices=list(SCHEMAS), default=DEFAULT_DATASET)
+    ap.add_argument("--schema", choices=list(SCHEMAS), default=DEFAULT_SPLIT)
     ap.add_argument(
         "--limit", type=int, default=None, help="cap the SPARQL candidate pool (default: all)"
     )
@@ -574,7 +628,7 @@ def main() -> None:
     ap.add_argument("--pool-limit", type=int, default=None,
                     help="SMOKE TESTS ONLY: cap phase-1 authors. A capped pool is "
                          "popularity-biased (the endpoint returns entities in QID order, "
-                         "i.e. famous-first) — never use it to build a real dataset")
+                         "i.e. famous-first) — never use it to build a real split")
     ap.add_argument("--per-unit", type=int, default=1,
                     help="items kept per author (bridge); 0 = keep ALL works. 1 makes "
                          "items 1:1 with authors so the bridge axis is the true author "

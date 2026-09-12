@@ -342,7 +342,7 @@ def test_stratification_derives_its_axes_from_a_chain_table():
 # --- the N-hop validator -----------------------------------------------------
 def test_the_validator_accepts_a_well_formed_chain_item():
     from comptail.data.chains import INVENTION_SCHOOL_SPEC, row_to_item
-    from comptail.data.dataset import multihop_to_dict
+    from comptail.data.split import multihop_to_dict
     from comptail.data.validate import check_multihop_item
 
     row = {
@@ -358,7 +358,7 @@ def test_the_validator_accepts_a_well_formed_chain_item():
 
 
 def test_the_validator_flags_a_bridge_leaked_into_the_question():
-    from comptail.data.dataset import multihop_to_dict
+    from comptail.data.split import multihop_to_dict
     from comptail.data.validate import check_multihop_item
 
     raw = multihop_to_dict(_item_with_prefix())
@@ -368,7 +368,7 @@ def test_the_validator_flags_a_bridge_leaked_into_the_question():
 
 
 def test_the_validator_allows_a_literal_terminal_without_a_qid():
-    from comptail.data.dataset import multihop_to_dict
+    from comptail.data.split import multihop_to_dict
     from comptail.data.validate import check_multihop_item
 
     names = [n for n, _ in check_multihop_item(multihop_to_dict(_item()), "")]
@@ -378,7 +378,7 @@ def test_the_validator_allows_a_literal_terminal_without_a_qid():
 
 
 def test_the_validator_flags_a_missing_intermediate_qid():
-    from comptail.data.dataset import multihop_to_dict
+    from comptail.data.split import multihop_to_dict
     from comptail.data.validate import check_multihop_item
 
     raw = multihop_to_dict(_item())
