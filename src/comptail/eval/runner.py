@@ -448,7 +448,9 @@ def run_eval(
     """
     reasoning = effort is not None
     if reasoning:
-        if effort not in EFFORT_LEVELS:
+        if native_effort_model(model):
+            effort_level(effort, native=True)
+        elif effort not in EFFORT_LEVELS:
             raise ValueError(f"unknown effort {effort!r}; choose from {list(EFFORT_LEVELS)}")
         max_new_tokens = effort_level(effort, native=native_effort_model(model)).max_new_tokens
         condition = Condition.DIRECT if effort == "none" else Condition.COT

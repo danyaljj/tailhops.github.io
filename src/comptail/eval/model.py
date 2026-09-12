@@ -411,6 +411,7 @@ class VLLMBackend:
             # Reported here because only the backend knows whether a trace was opened at all.
             n_reasoning_tokens=self._count_thinking(tokens),
             n_output_tokens=len(out.token_ids),
+            finish_reason=out.finish_reason,
         )
 
     def _count_thinking(self, tokens: list[str]) -> int:

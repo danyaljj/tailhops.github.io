@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from comptail import config
-from comptail.eval.runner import EFFORT_LEVELS
+from comptail.eval.runner import EFFORT_LEVELS, NATIVE_EFFORTS, native_effort_model
 
 REASONING_MODEL_DEFAULT = "Qwen/Qwen3.5-9B"
 _RUN_SEARCH_EVAL = "comptail.agent.runner"
@@ -24,7 +24,7 @@ def main() -> None:
         "--efforts",
         nargs="+",
         choices=list(EFFORT_LEVELS),
-        default=list(EFFORT_LEVELS),
+        default=None,
         help="effort levels to sweep (default: all, low->high)",
     )
     ap.add_argument("--limit", type=int, default=None, help="cap items (smoke test)")
@@ -42,8 +42,11 @@ def main() -> None:
         "--seed", type=int, default=None, help="decoding seed (reproducible sampling)"
     )
     args = ap.parse_args()
+    efforts = args.efforts if args.efforts is not None else (
+        NATIVE_EFFORTS if native_effort_model(args.model) else EFFORT_LEVELS
+    )
 
-    for effort in args.efforts:
+    for effort in efforts:
         cmd = [
             sys.executable, "-m", _RUN_SEARCH_EVAL,
             "--split", args.split,

@@ -25,7 +25,6 @@ from comptail.eval.io import result_to_dict, trace_to_dict
 from comptail.eval.model import Generation, load_backend
 from comptail.eval.runner import (
     EFFORT_LEVELS,
-    NATIVE_EFFORTS,
     AnyItem,
     Condition,
     HopTrace,
