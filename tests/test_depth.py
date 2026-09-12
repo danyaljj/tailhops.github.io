@@ -185,7 +185,7 @@ def test_depth_read_as_its_own_chain_reproduces_the_rung_penalty(rung):
 
 def test_collapsed_prediction_is_flagged_rather_than_read():
     lad = DepthLadder(
-        dataset=DATASET, model=MODEL, effort="none", condition=CLOSED_BOOK, n_hops=3,
+        split=DATASET, model=MODEL, effort="none", condition=CLOSED_BOOK, n_hops=3,
         n=(100, 100, 100), acc=(0.001, 0.05, 0.02), acc_hop=(0.001, 0.5, 0.9),
     )
     assert lad.stats(3).has_headroom is False
@@ -194,7 +194,7 @@ def test_collapsed_prediction_is_flagged_rather_than_read():
 
 def test_ladder_without_hop_controls_reports_no_marginal():
     lad = DepthLadder(
-        dataset=DATASET, model=MODEL, effort="low", condition=CLOSED_BOOK, n_hops=3,
+        split=DATASET, model=MODEL, effort="low", condition=CLOSED_BOOK, n_hops=3,
         n=(10, 10, 10), acc=(0.9, 0.5, 0.2),
     )
     assert lad.marginal == (None, None, None)
@@ -206,7 +206,7 @@ def test_ladder_without_hop_controls_reports_no_marginal():
 def test_ladder_rejects_a_rung_count_that_is_not_the_hop_count():
     with pytest.raises(ValueError):
         DepthLadder(
-            dataset=DATASET, model=MODEL, effort="low", condition=CLOSED_BOOK, n_hops=3,
+            split=DATASET, model=MODEL, effort="low", condition=CLOSED_BOOK, n_hops=3,
             n=(10, 10), acc=(0.9, 0.5),
         )
 

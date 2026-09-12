@@ -15,8 +15,8 @@
 # comptail AGENTIC RETRIEVAL sweep (H3): the same effort ladder as
 # run_reasoning_sweep.slurm, but the model may call a web-search tool mid-reasoning.
 # Freezes, per rung,
-#   data/results/{model_tag}/{n}-hop/{dataset}/open-book/{effort}/results_{dataset}.jsonl
-#   (+ traces_{dataset}.jsonl, which carries every query, its snippets and the
+#   data/results/{model_tag}/{n}-hop/{split}/open-book/{effort}/results_{split}.jsonl
+#   (+ traces_{split}.jsonl, which carries every query, its snippets and the
 #    gold_in_snippets leakage flag, + run_meta.json)
 # The `open-book` dir keeps these off the closed-book ladder's files, so the rescue
 # curve can be read against it. Items are written the moment their three hops finish,
@@ -32,7 +32,7 @@
 #
 # Queue (all 17360 stratified items, Qwen3.5-9B — see the ITEMS note before committing):
 #   sbatch scripts/run_search_sweep.slurm
-# A subsample / another dataset+model (positional args):
+# A subsample / another split+model (positional args):
 #   ITEMS=1000 sbatch scripts/run_search_sweep.slurm work_author_birthplace Qwen/Qwen3-8B
 # A subset of levels (indices into EFFORTS below):
 #   sbatch --array=3,4%1 scripts/run_search_sweep.slurm
@@ -92,8 +92,8 @@ EFFORTS=(none low medium high xhigh)
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 EFFORT="${EFFORTS[$IDX]}"
 
-# Dataset + model are positional (defaults chosen for this study).
-DATASET="${1:-work_author_birthplace_stratified}"
+# Split + model are positional (defaults chosen for this study).
+SPLIT="${1:-work_author_birthplace_stratified}"
 MODEL="${2:-Qwen/Qwen3.5-9B}"
 SEED="${3:-0}"  # fixed seed -> reproducible sampled decoding
 
@@ -102,21 +102,21 @@ SEED="${3:-0}"  # fixed seed -> reproducible sampled decoding
 # not request rate, so raising this further buys little (see CLAUDE.md).
 SEARCH_CONCURRENCY="${SEARCH_CONCURRENCY:-16}"
 
-# ITEMS=0 means no cap: the whole dataset, which for work_author_birthplace_stratified is all 17360
+# ITEMS=0 means no cap: the whole split, which for work_author_birthplace_stratified is all 17360
 # items since the tail/dense re-cut (it was 10000 under the retired median split). Budget, from
 # the 50-item smoke run (~3.6 live queries/item/rung, ~1 q/s, ~1.6s of generation/item): the
 # FIRST rung pays ~62k live queries -> ~17h search + ~8h generation ~= 25h, and later rungs run
 # ~17h each off the cache it filled, so ~90h for the array with every task inside its own 72h.
 # Cap it (ITEMS=10000, or re-stratify with --per-cell) if that is too much. NOTE this default
-# is a *dataset* size, not a fixed number — passing work_author_birthplace runs 71468 and does NOT fit.
+# is a *split* size, not a fixed number — passing work_author_birthplace runs 71468 and does NOT fit.
 ITEMS="${ITEMS:-0}"
 LIMIT="${SMOKE_LIMIT:-$ITEMS}"
 LIMIT_ARG=()
 [ "$LIMIT" != "0" ] && LIMIT_ARG=(--limit "$LIMIT")
 
-echo ">>> search eval  dataset=$DATASET  model=$MODEL  effort=$EFFORT  seed=$SEED  limit=${LIMIT}"
+echo ">>> search eval  split=$SPLIT  model=$MODEL  effort=$EFFORT  seed=$SEED  limit=${LIMIT}"
 python -m comptail.agent.runner \
-  --dataset "$DATASET" \
+  --split "$SPLIT" \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --search-concurrency "$SEARCH_CONCURRENCY" \
@@ -124,7 +124,7 @@ python -m comptail.agent.runner \
   --seed "$SEED" \
   "${LIMIT_ARG[@]}"
 
-echo ">>> done (effort=$EFFORT). result under data/results/*/${DATASET}/open-book/${EFFORT}/results_${DATASET}.jsonl"
+echo ">>> done (effort=$EFFORT). result under data/results/*/${SPLIT}/open-book/${EFFORT}/results_${SPLIT}.jsonl"
 
 # Each task, having written its own rung, checks whether the full set now exists; the last
 # rung to finish sees all five and renders. Gate on run_meta.json — run_search_eval writes
@@ -132,7 +132,7 @@ echo ">>> done (effort=$EFFORT). result under data/results/*/${DATASET}/open-boo
 # only one task runs at a time, so there is no double-render race.
 all_done=1
 for e in "${EFFORTS[@]}"; do
-  ls $(python -m comptail.data.paths run-glob "$DATASET" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
+  ls $(python -m comptail.data.paths run-glob "$SPLIT" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
 done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> all search levels present -> rendering figures"
@@ -140,38 +140,38 @@ if [ "$all_done" -eq 1 ]; then
   # subdirs and would render the wrong condition under this sweep's name. It also puts
   # `open-book` in the figure filenames so these don't overwrite the closed-book PNGs.
   python -m comptail.analysis.plots acc-vs-reasoning \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
   python -m comptail.analysis.plots acc-vs-geomean \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
   python -m comptail.analysis.plots grouped-acc-reasoning \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
   python -m comptail.analysis.traces \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
 
   # The rescue curve is only readable against the closed-book ladder, so the
   # cross-condition figures render here only once that ladder has all five rungs too.
   closed_done=1
   for e in "${EFFORTS[@]}"; do
-    ls $(python -m comptail.data.paths run-glob "$DATASET" --condition closed-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 \
+    ls $(python -m comptail.data.paths run-glob "$SPLIT" --condition closed-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 \
       || { closed_done=0; break; }
   done
   if [ "$closed_done" -eq 1 ]; then
     # The geomean axis is a freq-table column, so this one needs no factorial design.
-    python -m comptail.analysis.plots acc-vs-geomean-conditions --dataset "$DATASET" --model "$MODEL"
+    python -m comptail.analysis.plots acc-vs-geomean-conditions --split "$SPLIT" --model "$MODEL"
   else
     echo ">>> closed-book ladder incomplete -> skipping the cross-condition figures"
   fi
 
   # The factorial figures read the `scenario` column, which only a stratified freq table
   # carries -- a sweep over an unstratified pool has no 2^k design to render.
-  if head -1 "$(python -m comptail.data.paths freq "$DATASET" --relative)" | grep -q scenario; then
+  if head -1 "$(python -m comptail.data.paths freq "$SPLIT" --relative)" | grep -q scenario; then
     python -m comptail.analysis.plots factorial-all \
-      --dataset "$DATASET" --model "$MODEL" --condition open-book
+      --split "$SPLIT" --model "$MODEL" --condition open-book
     if [ "$closed_done" -eq 1 ]; then
-      python -m comptail.analysis.plots factorial-compare --dataset "$DATASET" --model "$MODEL"
+      python -m comptail.analysis.plots factorial-compare --split "$SPLIT" --model "$MODEL"
     fi
   else
-    echo ">>> $DATASET carries no scenario column -> skipping the factorial figures"
+    echo ">>> $SPLIT carries no scenario column -> skipping the factorial figures"
   fi
 else
   echo ">>> other effort levels still pending -> skipping plot (last task will render)"

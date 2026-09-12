@@ -15,7 +15,7 @@
 # comptail DEPTH LADDER: one N-hop question asked at every leading truncation, so the
 # accuracy decay reads off the SAME items and a drop is the cost of ADDING a hop rather
 # than a harder question. Freezes, per (rung, depth),
-#   data/results/{model_tag}/{n}-hop/{dataset}/{condition}/{effort}/depth/{d}/results_{dataset}.jsonl
+#   data/results/{model_tag}/{n}-hop/{split}/{condition}/{effort}/depth/{d}/results_{split}.jsonl
 #   (+ run_meta.json, written strictly last, which is the completion marker)
 #
 # ONE JOB = ONE DEPTH. The array index picks the effort rung, so the four ladders run in
@@ -38,12 +38,12 @@
 # independent measurement even where a rung could be adopted.
 #
 # Queue the whole chain (prints the sbatch line per depth; add --run to submit):
-#   python -m comptail.eval.depth submit --dataset <ds> --to-depth 8
-#   python -m comptail.eval.depth submit --dataset <ds> --to-depth 8 --run
+#   python -m comptail.eval.depth submit --split <ds> --to-depth 8
+#   python -m comptail.eval.depth submit --split <ds> --to-depth 8 --run
 # One depth by hand:
-#   DEPTH=3 sbatch scripts/run_depth_sweep.slurm <dataset> <model>
+#   DEPTH=3 sbatch scripts/run_depth_sweep.slurm <split> <model>
 # One rung only (array index into EFFORTS below):
-#   DEPTH=3 sbatch --array=2 scripts/run_depth_sweep.slurm <dataset> <model>
+#   DEPTH=3 sbatch --array=2 scripts/run_depth_sweep.slurm <split> <model>
 
 set -euo pipefail
 trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
@@ -84,7 +84,7 @@ EFFORT="${EFFORTS[$IDX]}"
 CONDITION="${CONDITION:-closed-book}"
 DEPTH="${DEPTH:?DEPTH must be exported, e.g. --export=ALL,DEPTH=3}"
 
-DATASET="${1:-work_author_birthplace}"
+SPLIT="${1:-work_author_birthplace}"
 MODEL="${2:-Qwen/Qwen3.5-9B}"
 SEED="${3:-0}"
 
@@ -95,10 +95,10 @@ LIMIT_ARG=()
 REGEN_ARG=()
 [ -n "${REGENERATE:-}" ] && REGEN_ARG=(--regenerate)
 
-echo ">>> depth eval  dataset=$DATASET  model=$MODEL  effort=$EFFORT  depth=$DEPTH" \
+echo ">>> depth eval  split=$SPLIT  model=$MODEL  effort=$EFFORT  depth=$DEPTH" \
      " condition=$CONDITION  seed=$SEED  limit=${SMOKE_LIMIT:-<none>}"
 python -m comptail.eval.depth run \
-  --dataset "$DATASET" \
+  --split "$SPLIT" \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --depth "$DEPTH" \
@@ -114,11 +114,11 @@ echo ">>> done (effort=$EFFORT depth=$DEPTH)"
 # depth to finish sees the full set; plotting is idempotent, so a rare double-render from
 # two tasks finishing together is harmless. Gate on run_meta.json, which `run_depth` writes
 # strictly last.
-N_HOPS=$(python -c "from comptail.data.naming import n_hops; print(n_hops('$DATASET'))")
+N_HOPS=$(python -c "from comptail.data.naming import n_hops; print(n_hops('$SPLIT'))")
 all_done=1
 for e in "${EFFORTS[@]}"; do
   for d in $(seq 1 "$N_HOPS"); do
-    ls $(python -m comptail.data.paths depth-glob "$DATASET" --condition "$CONDITION" \
+    ls $(python -m comptail.data.paths depth-glob "$SPLIT" --condition "$CONDITION" \
            --effort "$e" --depth "$d" --relative)/run_meta.json >/dev/null 2>&1 \
       || { all_done=0; break 2; }
   done
@@ -126,8 +126,8 @@ done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> every rung has every depth -> rendering the decay figure"
   python -m comptail.analysis.plots acc-vs-depth \
-    --dataset "$DATASET" --model "$MODEL" --condition "$CONDITION"
-  python -m comptail.analysis.report --dataset "$DATASET" --model "$MODEL"
+    --split "$SPLIT" --model "$MODEL" --condition "$CONDITION"
+  python -m comptail.analysis.report --split "$SPLIT" --model "$MODEL"
 else
   echo ">>> depth ladder incomplete -> skipping the figure (the last depth will render)"
 fi

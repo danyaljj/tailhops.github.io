@@ -12,7 +12,7 @@
 
 # comptail eval: run OLMo-2 base over the whole data (2-hop + both single-hop
 # controls, DIRECT condition), freeze per-item correctness to
-# data/{n}-hop/{pool}/results_{dataset}.jsonl, then join to the popularity tables and
+# data/{n}-hop/{pool}/results_{split}.jsonl, then join to the popularity tables and
 # render the accuracy-vs-popularity figures. Queue with:
 #   sbatch scripts/run_eval.slurm
 
@@ -49,22 +49,22 @@ export PATH="$CUDA_HOME/bin:$PATH"
 
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader || true
 
-# Dataset to eval; `all` is the base (non-factorial) pool. Pass a name to target
+# Split to eval; `all` is the base (non-factorial) pool. Pass a name to target
 # one: sbatch scripts/run_eval.slurm work_author_birthplace_stratified
-DATASET="${1:-all}"
+SPLIT="${1:-all}"
 
 # 1) Eval: batched vLLM pass -> data/{n}-hop/{pool}/results_{ds}.jsonl
-echo ">>> running eval (OLMo-2 base, DIRECT, vLLM) on: $DATASET"
-python -m comptail.eval.runner --dataset "$DATASET" --backend vllm --gpu-mem 0.90
+echo ">>> running eval (OLMo-2 base, DIRECT, vLLM) on: $SPLIT"
+python -m comptail.eval.runner --split "$SPLIT" --backend vllm --gpu-mem 0.90
 
 # 2) Figures: every pool takes the popularity figure. `all` mirrors the runner's default.
 # The f_*-axis figures (the acc-vs-fanswer, acc-vs-freq-3panel and acc-heatmap
 # subcommands) read the pageview table's mirrored f_* columns and stay a manual step.
 echo ">>> rendering figures"
-if [ "$DATASET" = "all" ]; then
-  python -m comptail.analysis.plots acc-vs-popularity --dataset work_author_birthplace
+if [ "$SPLIT" = "all" ]; then
+  python -m comptail.analysis.plots acc-vs-popularity --split work_author_birthplace
 else
-  python -m comptail.analysis.plots acc-vs-popularity --dataset "$DATASET"
+  python -m comptail.analysis.plots acc-vs-popularity --split "$SPLIT"
 fi
 
 echo ">>> done. results under data/{n}-hop/, figures in figures/"

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from comptail import config
 from comptail.config import CLOSED_BOOK, OPEN_BOOK
-from comptail.data import CHAIN_DATASETS, DATASETS, GRAPH_DATASETS
+from comptail.data import CHAIN_SPLITS, GRAPH_SPLITS, SPLITS
 from comptail.data.paths import depth_results_path, results_dir
 from comptail.eval.runner import (
     EFFORT_LEVELS,
@@ -25,7 +25,7 @@ from comptail.eval.runner import (
     AnyItem,
     hop_depth,
     hops_for,
-    load_dataset_items,
+    load_split_items,
     n_hops_of,
     question_for,
 )
@@ -161,7 +161,7 @@ def slice_result(result, depth: int) -> bool:
 
 
 def adopt(
-    dataset: str,
+    split: str,
     model: str,
     effort: str,
     depth: int,
@@ -172,8 +172,8 @@ def adopt(
     """Re-slice one depth out of a rung's frozen run, taking its token account from the traces."""
     from comptail.eval.io import load_results, load_traces
 
-    run = results_dir(dataset, model, effort, condition=condition, root=root)
-    results_file = run / f"results_{dataset}.jsonl"
+    run = results_dir(split, model, effort, condition=condition, root=root)
+    results_file = run / f"results_{split}.jsonl"
     if not results_file.exists() or not results_file.stat().st_size:
         raise FileNotFoundError(f"nothing to adopt: {results_file} is missing or empty")
     results = load_results(results_file)
@@ -181,7 +181,7 @@ def adopt(
 
     # Traces are large and optional, so a missing file costs the token columns and nothing more.
     spend: dict[str, tuple[int, int]] = {}
-    traces_file = run / f"traces_{dataset}.jsonl"
+    traces_file = run / f"traces_{split}.jsonl"
     if traces_file.exists() and traces_file.stat().st_size:
         for trace in load_traces(traces_file):
             for hop in trace.hops:
@@ -293,7 +293,7 @@ def _generate_open(
 
 # --- one depth, adopted where it can be ----------------------------------------
 def run_depth(
-    dataset: str,
+    split: str,
     model: str,
     effort: str,
     depth: int,
@@ -311,30 +311,30 @@ def run_depth(
     """Freeze one truncation depth of one rung, adopting the rung's own generations when it has
     them.
     """
-    items = load_dataset_items(dataset)
+    items = load_split_items(split)
     if limit is not None:
         items = items[:limit]
     n_hops = n_hops_of(items[0])
     item_depths(items[0])  # proves this schema asks the whole truncation ladder
     if not 1 <= depth <= n_hops:
-        raise SystemExit(f"{dataset} is {n_hops}-hop, so depth {depth} does not exist")
+        raise SystemExit(f"{split} is {n_hops}-hop, so depth {depth} does not exist")
 
     results: list[DepthResult] | None = None
     if not regenerate:
         try:
-            results = adopt(dataset, model, effort, depth, condition=condition, root=root)
+            results = adopt(split, model, effort, depth, condition=condition, root=root)
             if limit is not None:
                 keep = {it.item_id for it in items}
                 results = [r for r in results if r.item_id in keep]
-            print(f"[{dataset}] depth {depth}/{n_hops} adopted from the {effort} run")
+            print(f"[{split}] depth {depth}/{n_hops} adopted from the {effort} run")
         except (FileNotFoundError, ValueError) as exc:
             if not generate:
                 # Generation is opt-in, or a stray login-node run silently commits a GPU sweep.
                 raise SystemExit(
-                    f"cannot adopt depth {depth} of {dataset}/{effort}: {exc}\n"
+                    f"cannot adopt depth {depth} of {split}/{effort}: {exc}\n"
                     "Pass --generate to ask the model for this depth instead."
                 ) from exc
-            print(f"[{dataset}] cannot adopt depth {depth} ({exc}) -> generating")
+            print(f"[{split}] cannot adopt depth {depth} ({exc}) -> generating")
 
     if results is None:
         usable = [it for it in items if it.has_subquestions()]
@@ -351,7 +351,7 @@ def run_depth(
             )
 
     out = depth_results_path(
-        dataset, model, effort, depth, condition=condition, create=True, root=root
+        split, model, effort, depth, condition=condition, create=True, root=root
     )
     dump_depth_results(results, out)
     acc = sum(r.correct for r in results) / len(results) if results else float("nan")
@@ -360,7 +360,8 @@ def run_depth(
     (out.parent / "run_meta.json").write_text(
         json.dumps(
             {
-                "dataset": dataset, "model": model, "effort": effort, "condition": condition,
+                # This sidecar key stays "dataset" — it mirrors already-written run_meta.json files.
+                "dataset": split, "model": model, "effort": effort, "condition": condition,
                 "depth": depth, "n_hops": n_hops, "label": depth_label(n_hops, depth),
                 "source": results[0].source if results else GENERATED,
                 "thinking_token_budget": level.thinking_token_budget,
@@ -372,7 +373,7 @@ def run_depth(
         ),
         encoding="utf-8",
     )
-    print(f"[{dataset}] depth {depth}/{n_hops}  n={len(results)}  acc={acc:.3f} -> {out}")
+    print(f"[{split}] depth {depth}/{n_hops}  n={len(results)}  acc={acc:.3f} -> {out}")
     return results
 
 
@@ -381,7 +382,7 @@ SLURM_FILE = "scripts/run_depth_sweep.slurm"
 
 
 def sbatch_chain(
-    dataset: str,
+    split: str,
     model: str,
     to_depth: int,
     *,
@@ -405,7 +406,7 @@ def sbatch_chain(
             # `:`-joined because sbatch splits --export on commas and a shell would split on
             # spaces, so neither can separate the rung list.
             f"--export=ALL,DEPTH={depth},CONDITION={condition},EFFORTS={':'.join(efforts)}",
-            SLURM_FILE, dataset, model, str(seed),
+            SLURM_FILE, split, model, str(seed),
         ]
         cmds.append(args)
     return cmds
@@ -429,7 +430,7 @@ def main() -> None:
 
     def _common(p):
         p.add_argument(
-            "--dataset", choices=[*DATASETS, *CHAIN_DATASETS, *GRAPH_DATASETS], required=True
+            "--split", choices=[*SPLITS, *CHAIN_SPLITS, *GRAPH_SPLITS], required=True
         )
         p.add_argument("--model", default="Qwen/Qwen3.5-9B")
         p.add_argument("--condition", choices=[CLOSED_BOOK, OPEN_BOOK], default=CLOSED_BOOK)
@@ -463,7 +464,7 @@ def main() -> None:
 
     if args.cmd == "run":
         run_depth(
-            args.dataset, args.model, args.effort, args.depth,
+            args.split, args.model, args.effort, args.depth,
             condition=args.condition, limit=args.limit,
             generate=args.generate or args.regenerate, regenerate=args.regenerate,
             gpu_mem=args.gpu_mem, seed=args.seed,
@@ -472,7 +473,7 @@ def main() -> None:
         return
 
     cmds = sbatch_chain(
-        args.dataset, args.model, args.to_depth, condition=args.condition,
+        args.split, args.model, args.to_depth, condition=args.condition,
         efforts=args.efforts, from_depth=args.from_depth, seed=args.seed,
     )
     if args.run:

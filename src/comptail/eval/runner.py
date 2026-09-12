@@ -17,11 +17,12 @@ from urllib.parse import urlparse
 
 from comptail import config
 from comptail.data import (
-    BASE_DATASETS,
-    CHAIN_DATASETS,
-    DATASETS,
-    GRAPH_DATASETS,
+    BASE_SPLITS,
+    CHAIN_SPLITS,
+    GRAPH_SPLITS,
+    SPLITS,
     load_pool_items,
+    on_disk_pools,
 )
 from comptail.data.graphs import (
     edge_labels,
@@ -52,12 +53,24 @@ class EffortLevel(NamedTuple):
     # The enforced effort lever: vLLM forces `</think>` at this many tokens (None = the
     # thinking-off `none` rung, which has no forced cutoff because it never thinks at all).
     thinking_token_budget: int | None = None
+    # When set, a trace that hits the budget unclosed is continued past this written transition
+    # instead of vLLM splicing a raw `</think>` mid-thought (`model.VLLMBackend._chat_soft_budget`,
+    # vllm backend only); never shown to the model except through this literal continuation text.
+    reasoning_end_str: str | None = None
 
 
 # The reasoning-effort ladder (low->high) for every in-process thinking model: effort is
 # a vLLM-ENFORCED thinking-token budget with the `instruction` held constant across the FOUR
 # thinking rungs whose budget is a real number, so an accuracy move among them is attributable to
 # spend alone rather than to a reworded prompt. `xhigh` is the one deliberate exception (below).
+# A budget-exhausted trace is continued past `_REASONING_END_STR` rather than cut off mid-thought
+# (vLLM 0.24.0's own `thinking_token_budget` forcing has no such transition — it masks logits
+# straight to the raw `</think>` token, verified against the installed build's
+# `v1/sample/thinking_budget_state.py`); the string names no number, so budget stays undisclosed.
+_REASONING_END_STR = (
+    "\n\nI've reached my time to think about this, so let me answer based on my reasoning "
+    "so far.\n"
+)
 _ANSWER_TAIL = (
     " then end your reply with the final answer on its own line in the form "
     "'Answer: <answer>'."
@@ -73,15 +86,17 @@ _INSTRUCTION = " Think about it," + _ANSWER_TAIL
 # same place regardless — so the cutoff was never actually unlimited, just relocated from the
 # reasoning parser to the length cap, with no headroom reserved for the answer once thinking ran
 # the cap out. `xhigh` is now an enforced rung like the other three, just the biggest one.
-_XHIGH_MAX_NEW_TOKENS = 8192
+_XHIGH_MAX_NEW_TOKENS = 16640
 EFFORT_LEVELS: dict[str, EffortLevel] = {
     "none": EffortLevel(
         False, 64, " Reply with only the short final answer, nothing else.", None
     ),
-    "low": EffortLevel(True, 512, _INSTRUCTION, 256),
-    "medium": EffortLevel(True, 1280, _INSTRUCTION, 1024),
-    "high": EffortLevel(True, 4352, _INSTRUCTION, 4096),
-    "xhigh": EffortLevel(True, _XHIGH_MAX_NEW_TOKENS, _INSTRUCTION, _XHIGH_MAX_NEW_TOKENS - 256),
+    "low": EffortLevel(True, 1280, _INSTRUCTION, 1024, _REASONING_END_STR),
+    "medium": EffortLevel(True, 4352, _INSTRUCTION, 4096, _REASONING_END_STR),
+    "high": EffortLevel(True, 8448, _INSTRUCTION, 8192, _REASONING_END_STR),
+    "xhigh": EffortLevel(
+        True, _XHIGH_MAX_NEW_TOKENS, _INSTRUCTION, _XHIGH_MAX_NEW_TOKENS - 256, _REASONING_END_STR
+    ),
 }
 
 
@@ -407,7 +422,7 @@ def run_eval(
     out_path: str | Path | None = None,
     traces_path: str | Path | None = None,
 ) -> list[ItemResult]:
-    """Evaluate a whole dataset in one batched pass, skipping items without both single-hop
+    """Evaluate a whole split in one batched pass, skipping items without both single-hop
     controls and optionally freezing results to `out_path` and raw generations to `traces_path`.
     """
     reasoning = effort is not None
@@ -423,7 +438,7 @@ def run_eval(
         logger.warning("skipping %d/%d items lacking sub-questions", dropped, len(items))
 
     # Generations per item: the composed question plus one control per hop, uniform across a
-    # dataset because every item shares its schema's hop count.
+    # split because every item shares its schema's hop count.
     n_gen = len(hops_for(usable[0])) if usable else 3
 
     prompts: list[str] = []
@@ -552,13 +567,19 @@ REASONING_MODEL_DEFAULT = "Qwen/Qwen3.5-9B"
 REASONING_MODEL_QWEN3 = "Qwen/Qwen3-8B"
 
 
-# Server-side OpenAI `reasoning_effort` values, distinct from the in-process `EFFORT_LEVELS` ladder.
-OPENAI_REASONING_EFFORTS = ["minimal", "low", "medium", "high"]
+# Server-side OpenAI `reasoning_effort` values, distinct from the in-process `EFFORT_LEVELS`
+# ladder. Not every model accepts every value here — gpt-5-mini/nano use "minimal" as their
+# lowest rung, gpt-5.6-sol rejects "minimal" and uses "none" instead (400 from the gateway,
+# discovered 2026-09-10 after a whole "minimal" rung silently recorded as empty completions —
+# see CLAUDE.md's fail-soft gateway note). The full set is listed so `--reasoning-effort all`
+# can still be overridden per rung by the caller; a model that rejects a value fails loudly per
+# request rather than being pre-validated here.
+OPENAI_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
-def load_dataset_items(dataset: str) -> list[AnyItem]:
-    """Load a dataset's frozen items as whichever type its slug declares."""
-    return load_pool_items(dataset, items_path(dataset))
+def load_split_items(split: str) -> list[AnyItem]:
+    """Load a split's frozen items as whichever type its slug declares."""
+    return load_pool_items(split, items_path(split))
 
 
 def _summary(results) -> str:
@@ -576,7 +597,7 @@ def _summary(results) -> str:
 
 
 def run_one(
-    dataset: str,
+    split: str,
     backend,
     condition: Condition,
     limit: int | None,
@@ -588,16 +609,19 @@ def run_one(
     out_path: Path | None = None,
     traces_path: Path | None = None,
     meta: dict | None = None,
+    item_ids: set[str] | None = None,
 ) -> None:
-    items = load_dataset_items(dataset)
+    items = load_split_items(split)
+    if item_ids is not None:
+        items = [it for it in items if it.item_id in item_ids]
     if limit is not None:
         items = items[:limit]
     # Callers pass the destination; fall back to the flat legacy path for the base greedy run.
     if out_path is None:
-        out_path = out_path_for(dataset, "vllm", model, None)
-    print(f"[{dataset}] evaluating {len(items)} items -> {out_path}")
+        out_path = out_path_for(split, "vllm", model, None)
+    print(f"[{split}] evaluating {len(items)} items -> {out_path}")
     if traces_path is not None:
-        print(f"[{dataset}] caching reasoning traces -> {traces_path}")
+        print(f"[{split}] caching reasoning traces -> {traces_path}")
     results = run_eval(
         items,
         backend,
@@ -609,18 +633,26 @@ def run_one(
         traces_path=traces_path,
     )
     if meta is not None:
-        sidecar = {**meta, "dataset": dataset, "n_items": len(results),
+        # The sidecar's own key stays "dataset" — it mirrors already-written run_meta.json files.
+        sidecar = {**meta, "dataset": split, "n_items": len(results),
                    "timestamp": datetime.now(timezone.utc).isoformat()}
         (out_path.parent / "run_meta.json").write_text(
             json.dumps(sidecar, indent=2), encoding="utf-8"
         )
-    print(f"[{dataset}] {_summary(results)}")
+    print(f"[{split}] {_summary(results)}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset",
-                    choices=[*DATASETS, *CHAIN_DATASETS, *GRAPH_DATASETS, "all"], default="all")
+    ap.add_argument(
+        "--split",
+        nargs="+",
+        # A webapp-built split never joins the registry, so the choice set is unioned against
+        # what is actually on disk (`item_kind` already sniffs either kind correctly).
+        choices=sorted({*SPLITS, *CHAIN_SPLITS, *GRAPH_SPLITS, *on_disk_pools()}) + ["all"],
+        default=["all"],
+        help="one or more splits, run in-process under a single model load, or 'all'",
+    )
     ap.add_argument("--backend", choices=["vllm", "transformers", "openai"], default="vllm")
     ap.add_argument(
         "--model",
@@ -648,7 +680,7 @@ def main() -> None:
         help="openai only: gateway reasoning budget, or 'all' to sweep every budget",
     )
     ap.add_argument("--condition", choices=[c.value for c in Condition], default="direct")
-    ap.add_argument("--limit", type=int, default=None, help="cap items per dataset")
+    ap.add_argument("--limit", type=int, default=None, help="cap items per split")
     ap.add_argument("--max-new-tokens", type=int, default=32)
     ap.add_argument(
         "--save-traces",
@@ -664,10 +696,24 @@ def main() -> None:
     ap.add_argument(
         "--gpu-mem", type=float, default=0.90, help="vLLM gpu_memory_utilization (vllm only)"
     )
+    ap.add_argument(
+        "--item-ids-file", default=None,
+        help="json list of item_ids to restrict a split to (a fixed random sample), applied "
+        "before --limit",
+    )
+    ap.add_argument(
+        "--out-root", default=None,
+        help="write under this root instead of the default data/results/ tree, e.g. to keep a "
+        "sampled sweep from colliding with a full-split run",
+    )
     args = ap.parse_args()
 
+    item_ids: set[str] | None = None
+    if args.item_ids_file is not None:
+        item_ids = set(json.loads(Path(args.item_ids_file).read_text(encoding="utf-8")))
+
     condition = Condition(args.condition)
-    datasets = list(BASE_DATASETS) if args.dataset == "all" else [args.dataset]
+    splits = list(BASE_SPLITS) if "all" in args.split else list(dict.fromkeys(args.split))
     # Declared here because the gateway and in-process branches below both assign them.
     traces_path: Path | None
     meta: dict | None
@@ -692,15 +738,15 @@ def main() -> None:
                 max_completion_tokens=config.GATEWAY_MAX_COMPLETION_TOKENS,
                 concurrency=config.GATEWAY_CONCURRENCY,
             )
-            for name in datasets:
-                out_path = out_path_for(name, "openai", model, budget)
+            for name in splits:
+                out_path = out_path_for(name, "openai", model, budget, root=args.out_root)
                 traces_path = out_path.parent / f"traces_{name}.jsonl"
                 meta = {"model": model, "reasoning_effort": budget, "gateway_host": host}
                 # effort=None because the gateway's visible content is already the final answer.
                 run_one(
                     name, backend, condition, args.limit, args.max_new_tokens,
                     effort=None, model=model, out_path=out_path,
-                    traces_path=traces_path, meta=meta,
+                    traces_path=traces_path, meta=meta, item_ids=item_ids,
                 )
         return
 
@@ -720,11 +766,14 @@ def main() -> None:
             chat=True, enable_thinking=level.enable_thinking, system=REASONING_SYSTEM,
             thinking_token_budget=level.thinking_token_budget, seed=args.seed,
         )
+        if args.backend == "vllm":
+            # Only the vllm backend implements the soft-continuation path at all.
+            backend_kwargs["reasoning_end_str"] = level.reasoning_end_str
 
     backend = load_backend(args.backend, **backend_kwargs)
-    for name in datasets:
-        # Reasoning runs land in the results/{model}/{dataset}/{effort}/ tree; base runs stay flat.
-        out_path = out_path_for(name, args.backend, model or "", args.effort)
+    for name in splits:
+        # Reasoning runs land in the results/{model}/{split}/{effort}/ tree; base runs stay flat.
+        out_path = out_path_for(name, args.backend, model or "", args.effort, root=args.out_root)
         traces_path = None
         meta = None
         if reasoning:
@@ -740,6 +789,11 @@ def main() -> None:
                 ),
                 "thinking_token_budget": level.thinking_token_budget,
                 "max_new_tokens": level.max_new_tokens,
+                # Recorded for reproducibility only; never sent to the model except as the
+                # literal continuation text of a trace that hit the budget unclosed.
+                "reasoning_end_str": (
+                    level.reasoning_end_str if args.backend == "vllm" else None
+                ),
             }
         run_one(
             name,
@@ -753,6 +807,7 @@ def main() -> None:
             out_path=out_path,
             traces_path=traces_path,
             meta=meta,
+            item_ids=item_ids,
         )
 
 

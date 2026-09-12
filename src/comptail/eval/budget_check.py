@@ -9,9 +9,9 @@ import argparse
 import statistics
 import sys
 
-from comptail.data.dataset import load_items
-from comptail.data.naming import DEFAULT_DATASET
+from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import items_path
+from comptail.data.split import load_items
 from comptail.eval.model import VLLMBackend
 from comptail.eval.runner import (
     EFFORT_LEVELS,
@@ -57,7 +57,7 @@ def _describe(label: str, counts: list[int]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", required=True, help="an in-process thinking model (e.g. Qwen3-8B)")
-    ap.add_argument("--dataset", default=DEFAULT_DATASET)
+    ap.add_argument("--split", default=DEFAULT_SPLIT)
     ap.add_argument(
         "--budget", type=int, default=EFFORT_LEVELS["low"].thinking_token_budget,
         help="thinking budget to test (default: the 'low' rung — the tightest, so "
@@ -68,9 +68,9 @@ def main() -> None:
     ap.add_argument("--gpu-mem", type=float, default=0.90)
     args = ap.parse_args()
 
-    items = load_items(items_path(args.dataset))[: args.n]
+    items = load_items(items_path(args.split))[: args.n]
     if not items:
-        sys.exit(f"no items in {args.dataset}")
+        sys.exit(f"no items in {args.split}")
     prompts = [build_chat_prompt(it, FULL_HOP, _PROMPT_RUNG) for it in items]
 
     # One engine with the budget mutated between passes, so it is the only difference.

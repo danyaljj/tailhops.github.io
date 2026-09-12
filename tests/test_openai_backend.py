@@ -262,7 +262,7 @@ def test_the_sweep_tree_sorts_by_hop_like_the_data_tree():
     assert p.parts[-5:-3] == ("3-hop", "work_author_school_year")
 
 
-def test_each_condition_owns_a_directory_under_the_dataset_slug():
+def test_each_condition_owns_a_directory_under_the_split_slug():
     # Both ladders sweep the same rung names, so only the condition dir keeps them apart.
     closed = out_path_for("work_author_birthplace", "vllm", "Qwen/Qwen3.5-9B", "low")
     openbk = out_path_for(

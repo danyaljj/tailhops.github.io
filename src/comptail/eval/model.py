@@ -20,7 +20,7 @@ from comptail.config import (
     GATEWAY_USER_AGENT,
     VLLM_MAX_MODEL_LEN,
 )
-from comptail.eval.scoring import count_thinking_tokens
+from comptail.eval.scoring import count_thinking_tokens, has_closed_trace
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ class ModelBackend(Protocol):
     def generate_many(
         self, prompts: list[str], *, max_new_tokens: int = 64
     ) -> list[Generation]:
-        """Batched generation over a whole dataset flattened into one call."""
+        """Batched generation over a whole split flattened into one call."""
         ...
 
 
@@ -146,6 +146,7 @@ class VLLMBackend:
         min_p: float | None = None,
         presence_penalty: float | None = None,
         thinking_token_budget: int | None = None,
+        reasoning_end_str: str | None = None,
         seed: int | None = None,
         **kwargs,
     ) -> None:
@@ -154,6 +155,10 @@ class VLLMBackend:
         self.enable_thinking = enable_thinking
         self.system = system
         self.thinking_token_budget = thinking_token_budget
+        # Set only on `generate_many`'s chat path (see `_chat_soft_budget`): when given, a
+        # budget-exhausted trace is continued past this written transition instead of vLLM
+        # splicing in a raw forced `</think>` mid-thought.
+        self.reasoning_end_str = reasoning_end_str
         # Decoding overrides for the chat/sampling path (None -> model-recommended).
         self._sampling: dict[str, Any] = {
             "temperature": temperature, "top_p": top_p, "top_k": top_k,
@@ -221,18 +226,107 @@ class VLLMBackend:
         self, prompts: list[str], *, max_new_tokens: int = 64
     ) -> list[Generation]:
         """Batched throughput path: one vLLM call over all prompts at once."""
-        params = self._params(max_new_tokens)
         if self.chat:
             # list[Any] because vLLM's ChatCompletionMessageParam union is invariant.
             conversations: list[Any] = [self._messages(p) for p in prompts]
+            if (
+                self.reasoning_end_str is not None
+                and self.enable_thinking
+                and self.thinking_token_budget is not None
+            ):
+                return self._chat_soft_budget(conversations, max_new_tokens)
             outputs = self._llm.chat(
                 conversations,
-                params,
+                self._params(max_new_tokens),
                 chat_template_kwargs={"enable_thinking": self.enable_thinking},
             )
         else:
-            outputs = self._llm.generate(prompts, params)
+            outputs = self._llm.generate(prompts, self._params(max_new_tokens))
         return [self._to_generation(o) for o in outputs]
+
+    def _chat_soft_budget(
+        self, conversations: list[Any], max_new_tokens: int
+    ) -> list[Generation]:
+        """Cap the reasoning trace at `self.thinking_token_budget` with no forced end token, then
+        continue only a trace that hit that cap unclosed past a written `self.reasoning_end_str`
+        transition, so the model reaches its own `</think>` rather than having one spliced in.
+        """
+        # Only called (from `generate_many`) once both are confirmed non-None.
+        assert self.thinking_token_budget is not None
+        assert self.reasoning_end_str is not None
+        budget = self.thinking_token_budget
+        reasoning_end_str = self.reasoning_end_str
+        outs1 = self._llm.chat(
+            conversations,
+            self._vllm.SamplingParams(
+                max_tokens=budget, logprobs=1, stop=None,
+                **sampling_config(
+                    chat=True, enable_thinking=self.enable_thinking, model=self.model,
+                    **self._sampling,
+                ),
+            ),
+            chat_template_kwargs={"enable_thinking": self.enable_thinking},
+        )
+        results: list[Generation | None] = [None] * len(conversations)
+        cont_conversations: list[Any] = []
+        cont_prefixes: list[str] = []
+        cont_indices: list[int] = []
+        for i, (conv, out) in enumerate(zip(conversations, outs1, strict=True)):
+            if out.outputs[0].finish_reason != "length":
+                # Finished on its own (trace closed and answered, or stopped early) inside the
+                # thinking budget alone — nothing to continue.
+                results[i] = self._to_generation(out)
+                continue
+            raw = out.outputs[0].text
+            prefix = f"{_THINK_OPEN}\n{raw}" if (
+                self._reattach_think_open and not raw.startswith(_THINK_OPEN)
+            ) else raw
+            if not has_closed_trace(prefix):
+                prefix += reasoning_end_str
+            cont_indices.append(i)
+            cont_prefixes.append(prefix)
+            cont_conversations.append([*conv, {"role": "assistant", "content": prefix}])
+        if cont_conversations:
+            outs2 = self._llm.chat(
+                cont_conversations,
+                self._vllm.SamplingParams(
+                    max_tokens=max(max_new_tokens - budget, 1), logprobs=1, stop=None,
+                    **sampling_config(
+                        chat=True, enable_thinking=self.enable_thinking, model=self.model,
+                        **self._sampling,
+                    ),
+                ),
+                chat_template_kwargs={"enable_thinking": self.enable_thinking},
+                # `continue_final_message` is `.chat()`'s own parameter, not a template kwarg,
+                # and vLLM requires `add_generation_prompt=False` alongside it.
+                add_generation_prompt=False,
+                continue_final_message=True,
+            )
+            for i, prefix, out1, out2 in zip(
+                cont_indices, cont_prefixes, (outs1[i] for i in cont_indices), outs2,
+                strict=True,
+            ):
+                results[i] = self._merge_generation(out1, prefix, out2)
+        assert all(r is not None for r in results)
+        return results  # type: ignore[return-value]
+
+    def _merge_generation(self, out1, prefix: str, out2) -> Generation:
+        """Splice a budget-capped generation and its post-transition continuation into one
+        `Generation`, crediting only sampled tokens (not the written transition) to spend.
+        """
+        tok1, lp1 = self._token_logprobs(out1)
+        tok2, lp2 = self._token_logprobs(out2)
+        text = (prefix + out2.outputs[0].text).strip()
+        if self._reattach_think_open and not text.startswith(_THINK_OPEN):
+            text = f"{_THINK_OPEN}\n{text}"
+        tokens = tok1 + tok2
+        return Generation(
+            text=text,
+            token_logprobs=lp1 + lp2,
+            tokens=tokens,
+            n_reasoning_tokens=self._count_thinking(tokens),
+            n_output_tokens=len(out1.outputs[0].token_ids) + len(out2.outputs[0].token_ids),
+        )
 
     def chat_many(
         self,
@@ -266,10 +360,11 @@ class VLLMBackend:
         )
         return [self._to_generation(o) for o in outputs]
 
-    def _to_generation(self, request_output) -> Generation:
+    def _token_logprobs(self, request_output) -> tuple[list[str], list[float]]:
+        """The chosen token and its logprob at every generated position, in order."""
         out = request_output.outputs[0]
-        token_logprobs: list[float] = []
         tokens: list[str] = []
+        token_logprobs: list[float] = []
         # out.logprobs is a per-position dict, so pull the entry for the chosen token.
         for tok_id, pos in zip(out.token_ids, out.logprobs or [], strict=False):
             lp = pos.get(tok_id)
@@ -277,6 +372,11 @@ class VLLMBackend:
                 continue
             token_logprobs.append(lp.logprob)
             tokens.append(lp.decoded_token or "")
+        return tokens, token_logprobs
+
+    def _to_generation(self, request_output) -> Generation:
+        out = request_output.outputs[0]
+        tokens, token_logprobs = self._token_logprobs(request_output)
         text = out.text.strip()
         if self._reattach_think_open and not text.startswith(_THINK_OPEN):
             # The template already spent the opener on the prompt (see __init__).

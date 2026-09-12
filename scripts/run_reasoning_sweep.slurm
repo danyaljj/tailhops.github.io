@@ -16,14 +16,14 @@
 # comptail reasoning-effort sweep, one INDEPENDENT job per effort level.
 # The job array runs the 5 levels [none low medium high xhigh] in parallel, each
 # on its own GPU with its own model load, freezing
-#   data/results/{model_tag}/{n}-hop/{dataset}/closed-book/{effort}/results_{dataset}.jsonl
+#   data/results/{model_tag}/{n}-hop/{split}/closed-book/{effort}/results_{split}.jsonl
 #   (+ traces + run_meta.json)
 # The array index selects the effort, so every level is isolated (a failure or
 # OOM on one does not touch the others). Plot after all tasks finish (see bottom).
 #
 # Queue (all five levels):
 #   sbatch scripts/run_reasoning_sweep.slurm
-# One dataset / model (positional args):
+# One split / model (positional args):
 #   sbatch scripts/run_reasoning_sweep.slurm work_author_birthplace Qwen/Qwen3-8B
 # Any in-process thinking model uses the same rungs, each an ENFORCED thinking-token
 # budget (vLLM forces </think> at the rung's budget — see EFFORT_LEVELS in
@@ -72,20 +72,20 @@ EFFORTS=(none low medium high xhigh)
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 EFFORT="${EFFORTS[$IDX]}"
 
-# Dataset + model are positional (defaults chosen for this study).
-DATASET="${1:-work_author_birthplace}"
+# Split + model are positional (defaults chosen for this study).
+SPLIT="${1:-work_author_birthplace}"
 MODEL="${2:-Qwen/Qwen3.5-9B}"
 SEED="${3:-0}"  # fixed seed -> reproducible sampled decoding
 
 # Optional smoke-test cap: `SMOKE_LIMIT=16 sbatch --array=3 ...` runs a handful of
 # items end-to-end to validate a new model/backend before committing a full sweep.
-# Unset (the default) runs the whole dataset.
+# Unset (the default) runs the whole split.
 LIMIT_ARG=()
 [ -n "${SMOKE_LIMIT:-}" ] && LIMIT_ARG=(--limit "$SMOKE_LIMIT")
 
-echo ">>> reasoning eval  dataset=$DATASET  model=$MODEL  effort=$EFFORT  seed=$SEED  limit=${SMOKE_LIMIT:-<none>}"
+echo ">>> reasoning eval  split=$SPLIT  model=$MODEL  effort=$EFFORT  seed=$SEED  limit=${SMOKE_LIMIT:-<none>}"
 python -m comptail.eval.runner \
-  --dataset "$DATASET" \
+  --split "$SPLIT" \
   --model "$MODEL" \
   --effort "$EFFORT" \
   --backend vllm \
@@ -93,7 +93,7 @@ python -m comptail.eval.runner \
   --seed "$SEED" \
   "${LIMIT_ARG[@]}"
 
-echo ">>> done (effort=$EFFORT). result under data/results/*/${DATASET}/closed-book/${EFFORT}/results_${DATASET}.jsonl"
+echo ">>> done (effort=$EFFORT). result under data/results/*/${SPLIT}/closed-book/${EFFORT}/results_${SPLIT}.jsonl"
 
 # Auto-plot once the whole sweep has finished. Plotting needs all five per-effort
 # result files, so each array task, after writing its own, checks whether the full
@@ -102,45 +102,45 @@ echo ">>> done (effort=$EFFORT). result under data/results/*/${DATASET}/closed-b
 # PNG), so a rare double-render from two tasks finishing together is harmless.
 # Gate on run_meta.json — run_one writes it strictly last (after the results +
 # traces), so it is the reliable per-level completion marker. The glob on */ spans
-# the model_tag dir so this works whether or not MODEL was passed; the $DATASET
-# component scopes the check to the dataset this sweep is building.
+# the model_tag dir so this works whether or not MODEL was passed; the $SPLIT
+# component scopes the check to the split this sweep is building.
 all_done=1
 for e in "${EFFORTS[@]}"; do
-  ls $(python -m comptail.data.paths run-glob "$DATASET" --condition closed-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
+  ls $(python -m comptail.data.paths run-glob "$SPLIT" --condition closed-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
 done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> all effort levels present -> rendering figures"
-  python -m comptail.analysis.plots acc-vs-reasoning --dataset "$DATASET" --model "$MODEL"
-  python -m comptail.analysis.plots acc-vs-geomean --dataset "$DATASET" --model "$MODEL"
-  python -m comptail.analysis.plots grouped-acc-reasoning --dataset "$DATASET" --model "$MODEL"
+  python -m comptail.analysis.plots acc-vs-reasoning --split "$SPLIT" --model "$MODEL"
+  python -m comptail.analysis.plots acc-vs-geomean --split "$SPLIT" --model "$MODEL"
+  python -m comptail.analysis.plots grouped-acc-reasoning --split "$SPLIT" --model "$MODEL"
   # Diagnostic for a flat accuracy-vs-effort curve: run_eval caches the raw <think>
   # traces (traces_*.jsonl, on by default), so summarize how many tokens the model
   # actually spends per level + render the token-usage histogram.
-  python -m comptail.analysis.traces --dataset "$DATASET" --model "$MODEL"
+  python -m comptail.analysis.traces --split "$SPLIT" --model "$MODEL"
 
   # The open-book ladder is what the closed-book one is read against, so the
   # cross-condition figures render here only once that ladder has all five rungs too.
   open_done=1
   for e in "${EFFORTS[@]}"; do
-    ls $(python -m comptail.data.paths run-glob "$DATASET" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 \
+    ls $(python -m comptail.data.paths run-glob "$SPLIT" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 \
       || { open_done=0; break; }
   done
   if [ "$open_done" -eq 1 ]; then
     # The geomean axis is a freq-table column, so this one needs no factorial design.
-    python -m comptail.analysis.plots acc-vs-geomean-conditions --dataset "$DATASET" --model "$MODEL"
+    python -m comptail.analysis.plots acc-vs-geomean-conditions --split "$SPLIT" --model "$MODEL"
   else
     echo ">>> open-book ladder incomplete -> skipping the cross-condition figures"
   fi
 
   # The factorial figures read the `scenario` column, which only a stratified freq table
   # carries -- a sweep over an unstratified pool has no 2^k design to render.
-  if head -1 "$(python -m comptail.data.paths freq "$DATASET" --relative)" | grep -q scenario; then
-    python -m comptail.analysis.plots factorial-all --dataset "$DATASET" --model "$MODEL"
+  if head -1 "$(python -m comptail.data.paths freq "$SPLIT" --relative)" | grep -q scenario; then
+    python -m comptail.analysis.plots factorial-all --split "$SPLIT" --model "$MODEL"
     if [ "$open_done" -eq 1 ]; then
-      python -m comptail.analysis.plots factorial-compare --dataset "$DATASET" --model "$MODEL"
+      python -m comptail.analysis.plots factorial-compare --split "$SPLIT" --model "$MODEL"
     fi
   else
-    echo ">>> $DATASET carries no scenario column -> skipping the factorial figures"
+    echo ">>> $SPLIT carries no scenario column -> skipping the factorial figures"
   fi
 else
   echo ">>> other effort levels still pending -> skipping plot (last task will render)"
