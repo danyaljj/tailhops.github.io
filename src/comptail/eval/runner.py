@@ -804,13 +804,16 @@ def main() -> None:
         if reasoning:
             if args.save_traces:
                 traces_path = out_path.parent / f"traces_{name}.jsonl"
+            lever = (
+                "native_reasoning_effort" if native and level.enable_thinking
+                else "thinking_token_budget" if level.thinking_token_budget is not None
+                else "thinking_off"
+            )
             meta = {
                 "model": model, "effort": args.effort,
                 "backend": args.backend, "seed": args.seed,
                 # How hard this rung pushed, recorded so a frozen run is self-describing.
-                "effort_lever": ("native_reasoning_effort" if native and level.enable_thinking
-                                 else "thinking_token_budget" if level.thinking_token_budget is not None
-                                 else "thinking_off"),
+                "effort_lever": lever,
                 "reasoning_effort": args.effort if native and level.enable_thinking else None,
                 "thinking_token_budget": level.thinking_token_budget,
                 "max_new_tokens": level.max_new_tokens,
