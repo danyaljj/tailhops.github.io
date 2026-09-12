@@ -13,8 +13,8 @@
 #
 # comptail OPEN-BOOK (H3) sweep for a GATEWAY model — the agentic search condition run
 # through comptail.agent.gateway instead of vLLM. Freezes, per rung,
-#   data/results/{model_tag}/{n}-hop/{dataset}/open-book/{effort}/results_{dataset}.jsonl
-#   (+ traces_{dataset}.jsonl with every query, its snippets and gold_in_snippets,
+#   data/results/{model_tag}/{n}-hop/{split}/open-book/{effort}/results_{split}.jsonl
+#   (+ traces_{split}.jsonl with every query, its snippets and gold_in_snippets,
 #    + run_meta.json)
 #
 # NO GPU: the backend is pure API calls, so there is no model to load and nothing to
@@ -32,7 +32,7 @@
 #
 # Queue (the 400-item mini set, gpt-5-nano, four rungs — ~$6 at list price):
 #   sbatch scripts/run_openai_search_sweep.slurm
-# Another dataset / model (positional):
+# Another split / model (positional):
 #   sbatch scripts/run_openai_search_sweep.slurm work_author_birthplace_stratified gpt-5-nano-2025-08-07
 # A subset of rungs — the ARRAY RANGE is the ladder selector (indices into EFFORTS):
 #   sbatch --array=2,3%1 scripts/run_openai_search_sweep.slurm      # medium + high only
@@ -93,8 +93,8 @@ eval "$(conda shell.bash hook)"
 conda activate comptail
 set -u
 
-# Dataset + model are positional; the model is never left to config.GATEWAY_MODEL.
-DATASET="${1:-work_author_birthplace_stratified_mini}"
+# Split + model are positional; the model is never left to config.GATEWAY_MODEL.
+SPLIT="${1:-work_author_birthplace_stratified_mini}"
 MODEL="${2:-gpt-5-nano-2025-08-07}"
 
 # Effort ladder — the array index picks one rung (default 0 when run outside an array).
@@ -120,17 +120,17 @@ GATEWAY_CONCURRENCY="${GATEWAY_CONCURRENCY:-8}"
 LIMIT_ARG=()
 [ -n "${SMOKE_LIMIT:-}" ] && LIMIT_ARG=(--limit "$SMOKE_LIMIT")
 
-ITEMS="$(python -m comptail.data.paths items "$DATASET" --relative)"
+ITEMS="$(python -m comptail.data.paths items "$SPLIT" --relative)"
 if [ ! -f "$ITEMS" ]; then
   echo "ERROR: $ITEMS not found — draw it with python -m comptail.analysis.stratification" >&2
   exit 1
 fi
-echo ">>> openai search sweep  dataset=$DATASET ($(wc -l < "$ITEMS") items)  model=$MODEL"
+echo ">>> openai search sweep  split=$SPLIT ($(wc -l < "$ITEMS") items)  model=$MODEL"
 echo ">>> effort=$EFFORT (array idx $IDX)  limit=${SMOKE_LIMIT:-<none>}  search_concurrency=$SEARCH_CONCURRENCY"
 
 # One rung per task; --efforts takes a list but this task owns exactly one.
 python -u -m comptail.agent.gateway \
-  --dataset "$DATASET" \
+  --split "$SPLIT" \
   --model "$MODEL" \
   --efforts "$EFFORT" \
   --search-concurrency "$SEARCH_CONCURRENCY" \
@@ -138,7 +138,7 @@ python -u -m comptail.agent.gateway \
   "${LIMIT_ARG[@]}"
 
 MODEL_TAG=$(python -c "from comptail.config import model_tag; print(model_tag('$MODEL'))")
-echo ">>> done (effort=$EFFORT). result under data/results/${MODEL_TAG}/${DATASET}/open-book/${EFFORT}/"
+echo ">>> done (effort=$EFFORT). result under data/results/${MODEL_TAG}/${SPLIT}/open-book/${EFFORT}/"
 
 # Each task, having written its own rung, checks whether the full ladder now exists; the
 # last one to finish sees them all and renders. Gate on run_meta.json, which
@@ -152,7 +152,7 @@ if [ -n "${SMOKE_LIMIT:-}" ]; then
 fi
 all_done=1
 for e in $PLOT_RUNGS; do
-  ls $(python -m comptail.data.paths run-glob "$DATASET" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
+  ls $(python -m comptail.data.paths run-glob "$SPLIT" --condition open-book --effort "$e" --relative)/run_meta.json >/dev/null 2>&1 || { all_done=0; break; }
 done
 if [ "$all_done" -eq 1 ]; then
   echo ">>> all rungs present ($PLOT_RUNGS) -> rendering figures"
@@ -160,19 +160,19 @@ if [ "$all_done" -eq 1 ]; then
   # otherwise render the wrong condition under this sweep's name. It also puts
   # `open-book` in the filenames so these don't overwrite the closed-book PNGs.
   python -m comptail.analysis.plots acc-vs-reasoning \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
   python -m comptail.analysis.plots acc-vs-geomean \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
   # No cross-condition figure here: the closed-book gateway runs are filed under OpenAI
   # effort names, so the two ladders share no rung name to intersect on.
   python -m comptail.analysis.traces \
-    --dataset "$DATASET" --model "$MODEL" --condition open-book
+    --split "$SPLIT" --model "$MODEL" --condition open-book
 else
   echo ">>> other rungs still pending -> skipping plots (last task will render)"
 fi
 
 # PREFLIGHT ONLY — prove a compute node can reach the search engines before queueing.
-# Loads no dataset, spends no gateway tokens, takes seconds:
+# Loads no split, spends no gateway tokens, takes seconds:
 #   srun -A ia1 -p debug --qos=normal --time=00:05:00 \
 #     bash -lc 'eval "$(conda shell.bash hook)"; conda activate comptail; \
 #               cd /home/mbrownr1/comptail; \

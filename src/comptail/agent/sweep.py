@@ -18,7 +18,7 @@ _RUN_SEARCH_EVAL = "comptail.agent.runner"
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", required=True, help="dataset name (e.g. work_author_birthplace)")
+    ap.add_argument("--split", required=True, help="split name (e.g. work_author_birthplace)")
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     ap.add_argument(
         "--efforts",
@@ -46,7 +46,7 @@ def main() -> None:
     for effort in args.efforts:
         cmd = [
             sys.executable, "-m", _RUN_SEARCH_EVAL,
-            "--dataset", args.dataset,
+            "--split", args.split,
             "--model", args.model,
             "--effort", effort,
             "--top-k", str(args.top_k),

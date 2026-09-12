@@ -19,10 +19,10 @@ from comptail.agent.protocol import SEARCH_SYSTEM
 from comptail.agent.provider import load_provider
 from comptail.agent.runner import preflight, run_search_eval
 from comptail.config import OPEN_BOOK
-from comptail.data import DATASETS
-from comptail.data.dataset import load_items
-from comptail.data.naming import DEFAULT_DATASET
+from comptail.data import SPLITS
+from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import items_path, out_path_for
+from comptail.data.split import load_items
 from comptail.eval.model import Generation, OpenAIChatBackend
 from comptail.eval.runner import EFFORT_LEVELS, _summary
 
@@ -179,7 +179,7 @@ def load_gateway_backend(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", choices=DATASETS, default=DEFAULT_DATASET)
+    ap.add_argument("--split", choices=SPLITS, default=DEFAULT_SPLIT)
     ap.add_argument("--model", default=None, help="gateway model id (else config.GATEWAY_MODEL)")
     ap.add_argument(
         "--efforts",
@@ -217,7 +217,7 @@ def main() -> None:
     ap.add_argument(
         "--preflight-only",
         action="store_true",
-        help="run just the preflight search and exit, loading no dataset",
+        help="run just the preflight search and exit, loading no split",
     )
     args = ap.parse_args()
 
@@ -244,7 +244,7 @@ def main() -> None:
                 effort, "high", GATEWAY_EFFORT_LADDER[effort],
             )
 
-    items = load_items(items_path(args.dataset))
+    items = load_items(items_path(args.split))
     if args.limit is not None:
         items = items[: args.limit]
 
@@ -262,11 +262,11 @@ def main() -> None:
             base_url=base_url,
             concurrency=args.concurrency,
         )
-        out_path = out_path_for(args.dataset, "openai", model, effort, condition=OPEN_BOOK)
-        traces_path = out_path.parent / f"traces_{args.dataset}.jsonl"
+        out_path = out_path_for(args.split, "openai", model, effort, condition=OPEN_BOOK)
+        traces_path = out_path.parent / f"traces_{args.split}.jsonl"
         print(f"\n== effort={effort} (reasoning_effort={backend.reasoning_effort}) ==")
-        print(f"[{args.dataset}] evaluating {len(items)} items -> {out_path}")
-        print(f"[{args.dataset}] caching search transcripts -> {traces_path}")
+        print(f"[{args.split}] evaluating {len(items)} items -> {out_path}")
+        print(f"[{args.split}] caching search transcripts -> {traces_path}")
 
         results = run_search_eval(
             items,
@@ -307,7 +307,8 @@ def main() -> None:
             "search_cache_hits": provider.n_cache_hits,
             # Every failed turn scores its item wrong, so a run is only readable beside this.
             "api_failures": backend.failures,
-            "dataset": args.dataset,
+            # This key stays "dataset" — it mirrors already-written run_meta.json files.
+            "dataset": args.split,
             "n_items": len(results),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
@@ -316,7 +317,7 @@ def main() -> None:
         )
         failures = backend.failures
         print(
-            f"[{args.dataset}] {_summary(results)}  "
+            f"[{args.split}] {_summary(results)}  "
             f"search: {provider.n_live_calls} live / {provider.n_cache_hits} cached"
             + (f"  api failures: {failures}" if failures else "")
         )

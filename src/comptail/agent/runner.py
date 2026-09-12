@@ -18,8 +18,8 @@ from comptail.agent.loop import Episode, new_episode, run_episodes
 from comptail.agent.protocol import SEARCH_SYSTEM
 from comptail.agent.provider import SearchProvider, load_provider
 from comptail.config import OPEN_BOOK, SEARCH_TOP_K
-from comptail.data import CHAIN_DATASETS, DATASETS
-from comptail.data.naming import DEFAULT_DATASET
+from comptail.data import CHAIN_SPLITS, SPLITS
+from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import out_path_for
 from comptail.eval.io import result_to_dict, trace_to_dict
 from comptail.eval.model import Generation, load_backend
@@ -34,7 +34,7 @@ from comptail.eval.runner import (
     golds_for,
     hop_depth,
     hops_for,
-    load_dataset_items,
+    load_split_items,
     question_for,
     score_item,
 )
@@ -78,7 +78,7 @@ def run_search_eval(
     out_path: str | Path | None = None,
     traces_path: str | Path | None = None,
 ) -> list[ItemResult]:
-    """Evaluate a dataset in the agentic retrieval condition, all items and hops advancing in one
+    """Evaluate a split in the agentic retrieval condition, all items and hops advancing in one
     batched loop.
     """
     if effort not in EFFORT_LEVELS:
@@ -95,7 +95,7 @@ def run_search_eval(
     if dropped:
         logger.warning("skipping %d/%d items lacking sub-questions", dropped, len(items))
 
-    # Episodes per item: the composed question plus one control per hop, uniform across a dataset.
+    # Episodes per item: the composed question plus one control per hop, uniform across a split.
     n_ep = len(hops_for(usable[0])) if usable else 3
 
     # One episode per (item, hop); they all advance together so each round is a single vLLM call.
@@ -207,7 +207,7 @@ def preflight(provider) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", choices=[*DATASETS, *CHAIN_DATASETS], default=DEFAULT_DATASET)
+    ap.add_argument("--split", choices=[*SPLITS, *CHAIN_SPLITS], default=DEFAULT_SPLIT)
     ap.add_argument("--model", default=REASONING_MODEL_DEFAULT)
     # Not required, so `--preflight-only` needs no unrelated arguments.
     ap.add_argument("--effort", choices=list(EFFORT_LEVELS), default="low")
@@ -232,7 +232,7 @@ def main() -> None:
     ap.add_argument(
         "--preflight-only",
         action="store_true",
-        help="run just the preflight search and exit, loading no model and no dataset",
+        help="run just the preflight search and exit, loading no model and no split",
     )
     args = ap.parse_args()
 
@@ -254,7 +254,7 @@ def main() -> None:
     if args.preflight_only:
         return
 
-    items = load_dataset_items(args.dataset)
+    items = load_split_items(args.split)
     if args.limit is not None:
         items = items[: args.limit]
 
@@ -271,10 +271,10 @@ def main() -> None:
         gpu_memory_utilization=args.gpu_mem,
     )
 
-    out_path = out_path_for(args.dataset, "vllm", args.model, args.effort, condition=OPEN_BOOK)
-    traces_path = out_path.parent / f"traces_{args.dataset}.jsonl"
-    print(f"[{args.dataset}] evaluating {len(items)} items -> {out_path}")
-    print(f"[{args.dataset}] caching search transcripts -> {traces_path}")
+    out_path = out_path_for(args.split, "vllm", args.model, args.effort, condition=OPEN_BOOK)
+    traces_path = out_path.parent / f"traces_{args.split}.jsonl"
+    print(f"[{args.split}] evaluating {len(items)} items -> {out_path}")
+    print(f"[{args.split}] caching search transcripts -> {traces_path}")
 
     results = run_search_eval(
         items,
@@ -306,7 +306,8 @@ def main() -> None:
         "search_provider": provider.name,
         "search_live_calls": provider.n_live_calls,
         "search_cache_hits": provider.n_cache_hits,
-        "dataset": args.dataset,
+        # The sidecar's own key stays "dataset" — it mirrors already-written run_meta.json files.
+        "dataset": args.split,
         "n_items": len(results),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
@@ -314,7 +315,7 @@ def main() -> None:
         json.dumps(sidecar, indent=2), encoding="utf-8"
     )
     print(
-        f"[{args.dataset}] {_summary(results)}  "
+        f"[{args.split}] {_summary(results)}  "
         f"search: {provider.n_live_calls} live / {provider.n_cache_hits} cached"
     )
 
