@@ -10,7 +10,7 @@ from comptail.data.schema import Entity
 from comptail.freq import pageviews as pv_mod
 from comptail.freq import pvdump
 from comptail.freq.cache import CountCache
-from comptail.freq.pageviews import PageviewsClient, pageview_title
+from comptail.freq.pageviews import PageviewsClient, ZeroOnMiss, pageview_title
 
 
 @pytest.fixture
@@ -43,7 +43,35 @@ def test_build_url_encodes_slash(client):
 def test_the_default_agent_is_the_configured_one_so_readers_need_no_plumbing(client):
     # pvtable and screen construct PageviewsClient() bare, so the axis is chosen in config.
     assert client.agent == config.PAGEVIEWS_AGENT
-    assert client._agents == (config.PAGEVIEWS_AGENT,)
+    assert client._agents == tuple(config.PAGEVIEWS_AGENT.split("+"))
+
+
+def test_the_default_axis_is_the_slot_the_dump_actually_stocked(client):
+    # all-agents is unbuildable from dumps, so defaulting to it read 308K rows of a 74.8M table.
+    assert config.PAGEVIEWS_AGENT == "automated+user"
+    assert client._read_agents == ("automated+user", "all-agents")
+
+
+def test_a_primary_miss_is_served_by_the_fallback_slot_and_counted(client):
+    key = CountCache.make_key(client._index_for("all-agents"), "views", {"title": "Ada Lovelace"})
+    client.cache.put(key, 99)
+    assert client.views("Ada Lovelace") == 99
+    assert client.fallback_hits == 1
+
+
+def test_the_primary_slot_wins_over_the_fallback(client):
+    for agent, n in (("all-agents", 99), ("automated+user", 7)):
+        client.cache.put(CountCache.make_key(client._index_for(agent), "views", {"title": "A"}), n)
+    assert client.views("A") == 7
+    assert client.fallback_hits == 0
+
+
+def test_a_fallback_hit_is_not_written_back_into_the_primary_slot(client):
+    # Laundering a bot-inflated count into the automated+user slot would make the axis unreadable.
+    client.cache.put(CountCache.make_key(client._index_for("all-agents"), "views", {"title": "A"}),
+                     99)
+    client.views("A")
+    assert client.cache.get(CountCache.make_key(client._index, "views", {"title": "A"})) is None
 
 
 def test_a_composite_agent_is_summed_component_wise_rather_than_sent_as_one_parameter(tmp_path):
@@ -104,9 +132,11 @@ class _Resp:
         pass
 
 
-def test_transport_error_is_retried(client, monkeypatch):
+def test_transport_error_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(pv_mod.time, "sleep", lambda *_: None)  # no real backoff
-    client.offline = False
+    # One agent, so the call count is the retry count rather than the composite's per-agent sum.
+    client = PageviewsClient(start="202201", end="202412", agent="all-agents", offline=False,
+                             cache=CountCache(tmp_path / "pv.sqlite"))
     calls = {"n": 0}
 
     def flaky_get(*a, **k):
@@ -124,3 +154,11 @@ def test_pageview_title_prefers_wiki_title():
     mercury = Entity(name="Mercury", wiki_title="Mercury (element)")
     assert pageview_title(mercury) == "Mercury (element)"
     assert pageview_title(Entity(name="Ada Lovelace")) == "Ada Lovelace"
+
+
+def test_zero_on_miss_does_not_write_its_zero_into_the_cache(tmp_path):
+    # A persisted zero would read as a dump-derived one and erase the count of what is missing.
+    client = ZeroOnMiss(start="202201", end="202412", cache=CountCache(tmp_path / "pv.sqlite"))
+    assert client.views("Never Counted") == 0
+    assert client.uncounted == 1
+    assert client.cached("Never Counted") is None

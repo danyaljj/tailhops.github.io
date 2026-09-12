@@ -58,5 +58,34 @@ class CountCache:
         for key, value in cur:
             yield key, json.loads(value)
 
+    def has_prefix(self, prefix: str) -> bool:
+        """Whether any key sits under a prefix, as one seek down the primary key rather than a
+        scan.
+        """
+        row = self._conn.execute(
+            "SELECT 1 FROM counts WHERE key >= ? AND key < ? LIMIT 1",
+            (prefix, prefix + "\uffff"),
+        ).fetchone()
+        return row is not None
+
+    def index_slots(self, kind: str = "views") -> list[str]:
+        """Every distinct index slot the cache holds, skip-scanned so 75M rows cost a few seeks."""
+        out: list[str] = []
+        cursor = ""
+        marker = f"|{kind}|"
+        while len(out) < 64:
+            row = self._conn.execute(
+                "SELECT key FROM counts WHERE key > ? ORDER BY key LIMIT 1", (cursor,)
+            ).fetchone()
+            if row is None:
+                break
+            head, sep, _ = row[0].partition(marker)
+            if not sep:
+                cursor = row[0]
+                continue
+            out.append(head)
+            cursor = head + marker + "\uffff"
+        return out
+
     def close(self) -> None:
         self._conn.close()

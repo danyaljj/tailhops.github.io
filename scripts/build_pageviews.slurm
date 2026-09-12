@@ -10,14 +10,14 @@
 #SBATCH --output=/home/mbrownr1/comptail/scripts/outputs/slurm-%j.out
 #SBATCH --error=/home/mbrownr1/comptail/scripts/outputs/slurm-%j.err
 #
-# comptail freq stage: Wikipedia pageviews for the templated dataset.
-# Builds data/freq_table_{dataset}.{csv,parquet} — the popularity axis (the
+# comptail freq stage: Wikipedia pageviews for the templated split.
+# Builds data/freq_table_{split}.{csv,parquet} — the popularity axis (the
 # INDEPENDENT variable). No GPU, no model: this is one serial HTTP loop against
 # the Wikimedia REST API, so 2 CPUs is plenty.
 #
 # Queue:
 #   sbatch scripts/build_pageviews.slurm
-#   sbatch scripts/build_pageviews.slurm work_author_birthplace     # explicit dataset
+#   sbatch scripts/build_pageviews.slurm work_author_birthplace     # explicit split
 #
 # RESUMABLE — this is the whole point. Rows stream to CSV as they complete and
 # every API response is cached in data/cache/pageviews.sqlite, so if the job dies
@@ -44,7 +44,7 @@ trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
 REPO_DIR=/home/mbrownr1/comptail
 cd "$REPO_DIR"
 
-DATASET="${1:-work_author_birthplace}"
+SPLIT="${1:-work_author_birthplace}"
 
 # Setup Environment
 echo "Loading environment..."
@@ -55,8 +55,8 @@ eval "$(conda shell.bash hook)"
 conda activate comptail
 set -u
 
-ITEMS="$(python -m comptail.data.paths items "$DATASET" --relative)"
-TABLE="$(python -m comptail.data.paths freq "$DATASET" --relative)"
+ITEMS="$(python -m comptail.data.paths items "$SPLIT" --relative)"
+TABLE="$(python -m comptail.data.paths freq "$SPLIT" --relative)"
 
 if [ ! -f "$ITEMS" ]; then
   echo "ERROR: $ITEMS not found — run python -m comptail.data.templated first." >&2
@@ -74,27 +74,27 @@ if [ -f "$TABLE" ] && [ "$ITEMS" -nt "$TABLE" ]; then
   echo ">>> $ITEMS is newer than $TABLE -> table is stale (pool was rebuilt)"
   echo ">>> archiving to ${TABLE}.stale-${STAMP} and rebuilding from scratch"
   mv "$TABLE" "${TABLE}.stale-${STAMP}"
-  rm -f "$(python -m comptail.data.paths freq-parquet "$DATASET" --relative)"
+  rm -f "$(python -m comptail.data.paths freq-parquet "$SPLIT" --relative)"
 fi
 
 N_ITEMS=$(wc -l < "$ITEMS")
 N_DONE=0
 [ -f "$TABLE" ] && N_DONE=$(( $(wc -l < "$TABLE") - 1 ))  # minus the header
-echo ">>> pageviews  dataset=$DATASET  items=$N_ITEMS  rows_already_done=$N_DONE"
+echo ">>> pageviews  split=$SPLIT  items=$N_ITEMS  rows_already_done=$N_DONE"
 echo ">>> resumable: resubmit this exact command to continue after a timeout"
 
-python -u -m comptail.freq.pvtable --dataset "$DATASET"
+python -u -m comptail.freq.pvtable --split "$SPLIT"
 
 # Completion check. The build is only trustworthy at full coverage — a partial
 # table silently biases the popularity axis, which is exactly the class of bug
-# this dataset was rebuilt to fix.
+# this split was rebuilt to fix.
 N_ROWS=$(( $(wc -l < "$TABLE") - 1 ))
 echo ">>> wrote $N_ROWS / $N_ITEMS rows"
 if [ "$N_ROWS" -lt "$N_ITEMS" ]; then
-  echo ">>> INCOMPLETE — resubmit to resume:  sbatch scripts/build_pageviews.slurm $DATASET"
+  echo ">>> INCOMPLETE — resubmit to resume:  sbatch scripts/build_pageviews.slurm $SPLIT"
   exit 1
 fi
 
 echo ">>> complete -> rendering the popularity histogram"
-python -m comptail.analysis.plots freq-hist-compare --dataset "$DATASET"
+python -m comptail.analysis.plots freq-hist-compare --split "$SPLIT"
 echo ">>> done. the plot command above printed the path it wrote under figures/{n}-hop/{pool}/"

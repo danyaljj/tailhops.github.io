@@ -9,6 +9,7 @@ import subprocess
 
 import pytest
 
+from comptail import config
 from comptail.freq import pvdump
 from comptail.freq.cache import CountCache
 from comptail.freq.pageviews import PageviewsClient
@@ -130,7 +131,8 @@ def test_the_cache_index_matches_the_clients_own(tmp_path):
     # A drifting index string would file the rebuild where no lookup ever reads it.
     client = PageviewsClient(start="202201", end="202412",
                              cache=CountCache(tmp_path / "pv.sqlite"))
-    assert pvdump.cache_index(start="202201", end="202412") == client._index
+    assert pvdump.cache_index(start="202201", end="202412",
+                              agents=config.PAGEVIEWS_AGENT.split("+")) == client._index
 
 
 def test_a_partial_agent_set_is_never_filed_under_the_all_agents_key(tmp_path):
