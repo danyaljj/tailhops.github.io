@@ -25,16 +25,19 @@ from comptail.eval.io import result_to_dict, trace_to_dict
 from comptail.eval.model import Generation, load_backend
 from comptail.eval.runner import (
     EFFORT_LEVELS,
+    NATIVE_EFFORTS,
     AnyItem,
     Condition,
     HopTrace,
     ItemResult,
     ItemTrace,
     _summary,
+    effort_level,
     golds_for,
     hop_depth,
     hops_for,
     load_split_items,
+    native_effort_model,
     question_for,
     score_item,
 )
@@ -88,7 +91,7 @@ def run_search_eval(
             f"{type(backend).__name__} has no chat_many; the agentic condition needs the "
             "vllm backend, which is also the only one that enforces a thinking budget"
         )
-    level = EFFORT_LEVELS[effort]
+    level = effort_level(effort, native=native_effort_model(model))
 
     usable = [it for it in items if it.has_subquestions()]
     dropped = len(items) - len(usable)
@@ -258,7 +261,8 @@ def main() -> None:
     if args.limit is not None:
         items = items[: args.limit]
 
-    level = EFFORT_LEVELS[args.effort]
+    native = native_effort_model(args.model)
+    level = effort_level(args.effort, native=native)
     # Only the vllm backend enforces a thinking budget, so the agentic condition is vllm-only.
     backend = load_backend(
         "vllm",
@@ -267,6 +271,7 @@ def main() -> None:
         enable_thinking=level.enable_thinking,
         system=SEARCH_SYSTEM,
         thinking_token_budget=level.thinking_token_budget,
+        reasoning_effort=args.effort if native and level.enable_thinking else None,
         seed=args.seed,
         gpu_memory_utilization=args.gpu_mem,
     )
@@ -296,7 +301,10 @@ def main() -> None:
         "backend": "vllm",
         "seed": args.seed,
         # The budget is a per-item total here, not a per-turn allowance (see CLAUDE.md).
-        "effort_lever": "episode_thinking_token_budget",
+        "effort_lever": ("native_reasoning_effort" if native and level.enable_thinking
+                         else "episode_thinking_token_budget" if level.thinking_token_budget
+                         is not None else "thinking_off"),
+        "reasoning_effort": args.effort if native and level.enable_thinking else None,
         "thinking_token_budget": level.thinking_token_budget,
         # The episode account's total; kept as its own key for continuity with older run_meta files.
         "episode_thinking_cap": EpisodeBudget.for_level(level.thinking_token_budget).total,
