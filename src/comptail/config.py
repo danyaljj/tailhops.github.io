@@ -26,8 +26,8 @@ FIGURES_DIR = Path(os.environ.get("COMPTAIL_FIGURES_DIR", ROOT / "figures"))
 for _d in (DATA_DIR, CACHE_DIR, FIGURES_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
-# Retrieval conditions, each owning a results subdir under the dataset slug so the two ladders
-# never share a directory: results/{model}/{dataset}/{condition}/{effort}/.
+# Retrieval conditions, each owning a results subdir under the split slug so the two ladders
+# never share a directory: results/{model}/{split}/{condition}/{effort}/.
 CLOSED_BOOK = "closed-book"
 OPEN_BOOK = "open-book"
 
@@ -88,7 +88,7 @@ DDGS_BACKEND = os.environ.get(
 
 # --- alias expansion (English Wikipedia) -------------------------------------
 # Aliases come from English-Wikipedia redirects, so the rareness axis is not skewed
-# by the one surface form the dataset happens to use.
+# by the one surface form the split happens to use.
 WIKIPEDIA_API_URL = os.environ.get(
     "COMPTAIL_WIKIPEDIA_URL", "https://en.wikipedia.org/w/api.php"
 )
@@ -112,7 +112,13 @@ PAGEVIEWS_START = os.environ.get("COMPTAIL_PAGEVIEWS_START", "202201")
 PAGEVIEWS_END = os.environ.get("COMPTAIL_PAGEVIEWS_END", "202412")
 PAGEVIEWS_PROJECT = os.environ.get("COMPTAIL_PAGEVIEWS_PROJECT", "en.wikipedia")
 # Agent class summed into the axis; a `+`-joined set is a dump rebuild, since spider ended 2023-02.
-PAGEVIEWS_AGENT = os.environ.get("COMPTAIL_PAGEVIEWS_AGENT", "all-agents")
+PAGEVIEWS_AGENT = os.environ.get("COMPTAIL_PAGEVIEWS_AGENT", "automated+user")
+# Slots read after the primary misses, in order, since a bot-inflated count beats no count at all.
+PAGEVIEWS_FALLBACK_AGENTS = tuple(
+    a.strip()
+    for a in os.environ.get("COMPTAIL_PAGEVIEWS_FALLBACK_AGENTS", "all-agents").split(",")
+    if a.strip() and a.strip() != PAGEVIEWS_AGENT
+)
 PAGEVIEWS_TIMEOUT_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_TIMEOUT", "30"))
 # Wikimedia APIs 403 a generic UA; a descriptive contact string is required.
 PAGEVIEWS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)
@@ -122,7 +128,7 @@ PAGEVIEWS_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_MIN_INTERVAL
 # raises rather than silently reaching Wikimedia; set to "0" to allow the live fallback.
 PAGEVIEWS_OFFLINE = os.environ.get("COMPTAIL_PAGEVIEWS_OFFLINE", "1") != "0"
 
-# --- Wikidata Query Service (templated-dataset construction) -----------------
+# --- Wikidata Query Service (templated-split construction) -----------------
 WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "http://localhost:7001")
 WDQS_TIMEOUT_S = float(os.environ.get("COMPTAIL_WDQS_TIMEOUT", "120"))
 WDQS_USER_AGENT = os.environ.get("COMPTAIL_USER_AGENT", WIKIPEDIA_USER_AGENT)

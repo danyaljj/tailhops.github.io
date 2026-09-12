@@ -29,7 +29,7 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 class Config:
     """Everything the stages need to build their commands."""
 
-    dataset: str
+    split: str
     model: str = DEFAULT_SWEEP_MODEL
     per_cell: int = 2000
     seed: int = 0
@@ -40,15 +40,15 @@ class Config:
     @property
     def design(self) -> str:
         """The stratified subset every eval stage runs against."""
-        return f"{self.dataset}_stratified"
+        return f"{self.split}_stratified"
 
     @property
     def items_path(self) -> Path:
-        return items_path(self.dataset)
+        return items_path(self.split)
 
     @property
     def freq_csv(self) -> Path:
-        return freq_table_path(self.dataset)
+        return freq_table_path(self.split)
 
     @property
     def design_items(self) -> Path:
@@ -119,12 +119,12 @@ def sweep_complete(cfg: Config, condition: str) -> bool:
 
 
 def screened_ok(cfg: Config) -> bool:
-    """Whether the screen report already carries a verdict for this dataset."""
+    """Whether the screen report already carries a verdict for this split."""
     report = DATA_DIR / "screen_report.csv"
     if not report.exists():
         return False
     with report.open(encoding="utf-8", newline="") as fh:
-        return any(row["key"] == cfg.dataset for row in csv.DictReader(fh))
+        return any(row["key"] == cfg.split for row in csv.DictReader(fh))
 
 
 def has_scenarios(cfg: Config) -> bool:
@@ -142,14 +142,14 @@ def _stratify_cmd(cfg: Config) -> list[list[str]]:
     shipping a thin design.
     """
     return [_mod(
-        "comptail.analysis.stratification", "--dataset", cfg.dataset,
+        "comptail.analysis.stratification", "--split", cfg.split,
         "--per-cell", str(cfg.per_cell), "--min-cell", str(cfg.per_cell),
         "--seed", str(cfg.seed),
     )]
 
 
 def _build_cmd(cfg: Config) -> list[list[str]]:
-    args = ["--spec", cfg.dataset]
+    args = ["--spec", cfg.split]
     if cfg.limit is not None:
         args += ["--limit", str(cfg.limit)]
     return [_mod("comptail.data.chains", *args)]
@@ -157,7 +157,7 @@ def _build_cmd(cfg: Config) -> list[list[str]]:
 
 def _sweep_cmd(module: str, condition: str) -> Callable[[Config], list[list[str]]]:
     def commands(cfg: Config) -> list[list[str]]:
-        args = ["--dataset", cfg.design, "--model", cfg.model,
+        args = ["--split", cfg.design, "--model", cfg.model,
                 "--efforts", *cfg.efforts, "--seed", str(cfg.seed)]
         if cfg.limit is not None:
             args += ["--limit", str(cfg.limit)]
@@ -171,7 +171,7 @@ def figure_commands(cfg: Config) -> list[list[str]]:
     for condition in (CLOSED_BOOK, OPEN_BOOK):
         if not sweep_complete(cfg, condition):
             continue
-        common = ["--dataset", cfg.design, "--model", cfg.model, "--condition", condition]
+        common = ["--split", cfg.design, "--model", cfg.model, "--condition", condition]
         cmds.append(_mod("comptail.analysis.plots", "acc-vs-reasoning", *common))
         cmds.append(_mod("comptail.analysis.plots", "acc-vs-geomean", *common))
         cmds.append(_mod("comptail.analysis.plots", "grouped-acc-reasoning", *common))
@@ -181,7 +181,7 @@ def figure_commands(cfg: Config) -> list[list[str]]:
             cmds.append(_mod("comptail.analysis.plots", "factorial-all", *common))
     # Whichever ladder finishes second draws the cross-condition figures.
     if all(sweep_complete(cfg, c) for c in (CLOSED_BOOK, OPEN_BOOK)):
-        both = ["--dataset", cfg.design, "--model", cfg.model]
+        both = ["--split", cfg.design, "--model", cfg.model]
         # The geomean axis is a freq-table column, so it needs no factorial design.
         cmds.append(_mod("comptail.analysis.plots", "acc-vs-geomean-conditions", *both))
         if has_scenarios(cfg):
@@ -191,7 +191,7 @@ def figure_commands(cfg: Config) -> list[list[str]]:
 
 STAGES: list[Stage] = [
     Stage("screen",
-          lambda cfg: [_mod("comptail.data.screen", "--candidates", cfg.dataset)],
+          lambda cfg: [_mod("comptail.data.screen", "--candidates", cfg.split)],
           done=screened_ok, slurm="run_pipeline.slurm"),
     Stage("build", _build_cmd,
           done=lambda cfg: count_lines(cfg.items_path) > 0, slurm="run_pipeline.slurm"),
@@ -200,14 +200,14 @@ STAGES: list[Stage] = [
           lambda cfg: [_mod("comptail.data.validate", str(cfg.items_path))],
           slurm="run_pipeline.slurm"),
     Stage("pageviews",
-          lambda cfg: [_mod("comptail.freq.pvtable", "--dataset", cfg.dataset)],
+          lambda cfg: [_mod("comptail.freq.pvtable", "--split", cfg.split)],
           done=freq_table_complete, setup=archive_stale_freq_table,
           slurm="run_pipeline.slurm"),
     Stage("stratify", _stratify_cmd,
           done=lambda cfg: count_lines(cfg.design_items) > 0, slurm="run_pipeline.slurm"),
     Stage("budget-check",
           lambda cfg: [_mod("comptail.eval.budget_check", "--model", cfg.model,
-                            "--dataset", cfg.design)],
+                            "--split", cfg.design)],
           needs_gpu=True),
     Stage("sweep-closed", _sweep_cmd("comptail.eval.sweep", CLOSED_BOOK),
           done=lambda cfg: sweep_complete(cfg, CLOSED_BOOK), needs_gpu=True,
@@ -217,7 +217,7 @@ STAGES: list[Stage] = [
           slurm="run_search_sweep.slurm"),
     Stage("figures", figure_commands),
     Stage("report",
-          lambda cfg: [_mod("comptail.analysis.report", "--dataset", cfg.design,
+          lambda cfg: [_mod("comptail.analysis.report", "--split", cfg.design,
                             "--model", cfg.model)]),
 ]
 STAGE_NAMES = [s.name for s in STAGES]
@@ -243,13 +243,13 @@ def sbatch_plan(cfg: Config, stages: list[Stage]) -> list[list[str]]:
     for stage in stages:
         # The data half builds the pool; every eval stage runs against its stratified subset.
         if stage.slurm:
-            seen.setdefault(stage.slurm, cfg.design if stage.needs_gpu else cfg.dataset)
+            seen.setdefault(stage.slurm, cfg.design if stage.needs_gpu else cfg.split)
     plan = []
-    for i, (script, dataset) in enumerate(seen.items()):
+    for i, (script, split) in enumerate(seen.items()):
         args = ["sbatch"]
         if i:
             args.append("--dependency=afterok:$PREV")
-        plan.append([*args, str(_SCRIPTS / script), dataset, cfg.model, str(cfg.seed)])
+        plan.append([*args, str(_SCRIPTS / script), split, cfg.model, str(cfg.seed)])
     return plan
 
 
@@ -283,7 +283,7 @@ class Runner:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dataset", required=True, choices=sorted(CHAIN_SPECS),
+    ap.add_argument("--split", required=True, choices=sorted(CHAIN_SPECS),
                     help="the base pool; eval stages run against its _stratified subset")
     ap.add_argument("--model", default=DEFAULT_SWEEP_MODEL)
     ap.add_argument("--per-cell", type=int, default=2000,
@@ -300,10 +300,10 @@ def main() -> None:
                     help="print the sbatch chain covering these stages instead of running them")
     args = ap.parse_args()
 
-    cfg = Config(dataset=args.dataset, model=args.model, per_cell=args.per_cell,
+    cfg = Config(split=args.split, model=args.model, per_cell=args.per_cell,
                  seed=args.seed, limit=args.limit, force=args.force)
     stages = select(args.first, args.last, args.only)
-    print(f"[pipeline] {cfg.dataset} -> {' -> '.join(s.name for s in stages)}")
+    print(f"[pipeline] {cfg.split} -> {' -> '.join(s.name for s in stages)}")
 
     if args.submit:
         print("\n# submit in order, capturing each job id as PREV:")

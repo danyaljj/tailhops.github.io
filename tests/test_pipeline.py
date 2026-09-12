@@ -70,7 +70,7 @@ def test_an_unknown_stage_is_refused():
 
 # --- gates -------------------------------------------------------------------
 def test_a_partial_pageview_table_is_not_done_so_the_stage_resumes(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     _items(items_path(DS, create=True), 100)
     _freq(freq_table_path(DS, create=True), 40)
     assert not freq_table_complete(cfg)
@@ -79,14 +79,14 @@ def test_a_partial_pageview_table_is_not_done_so_the_stage_resumes(data_dir):
 
 
 def test_an_empty_pool_never_counts_as_a_complete_table(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     _items(items_path(DS, create=True), 0)
     _freq(freq_table_path(DS, create=True), 0)
     assert not freq_table_complete(cfg)
 
 
 def test_a_pageview_table_older_than_its_items_is_archived(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     csv_path = freq_table_path(DS, create=True)
     parquet = freq_table_path(DS, "parquet")
     _freq(csv_path, 10)
@@ -102,7 +102,7 @@ def test_a_pageview_table_older_than_its_items_is_archived(data_dir):
 
 
 def test_a_current_pageview_table_is_left_alone(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     _items(items_path(DS, create=True), 10)
     _freq(freq_table_path(DS, create=True), 10)
     assert archive_stale_freq_table(cfg) is None
@@ -110,7 +110,7 @@ def test_a_current_pageview_table_is_left_alone(data_dir):
 
 
 def test_a_ladder_is_complete_only_once_every_rung_wrote_its_run_meta(data_dir, monkeypatch):
-    cfg = Config(dataset=DS, efforts=("none", "low"))
+    cfg = Config(split=DS, efforts=("none", "low"))
     monkeypatch.setattr(pipeline, "out_path_for",
                         lambda ds, backend, model, effort, *, condition: (
                             data_dir / condition / effort / f"results_{ds}.jsonl"))
@@ -125,7 +125,7 @@ def test_a_ladder_is_complete_only_once_every_rung_wrote_its_run_meta(data_dir, 
 
 # --- what the runner actually executes ---------------------------------------
 def test_a_finished_stage_is_skipped_rather_than_rerun(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     _items(items_path(DS, create=True), 5)
     runner = Runner(dry_run=True)
     runner.run(cfg, select(None, None, ["build"]))
@@ -134,7 +134,7 @@ def test_a_finished_stage_is_skipped_rather_than_rerun(data_dir):
 
 
 def test_force_reruns_a_finished_stage(data_dir):
-    cfg = Config(dataset=DS, force=True)
+    cfg = Config(split=DS, force=True)
     _items(items_path(DS, create=True), 5)
     runner = Runner(dry_run=True)
     runner.run(cfg, select(None, None, ["build"]))
@@ -148,7 +148,7 @@ def test_a_dry_run_launches_no_subprocess(data_dir, monkeypatch):
 
     monkeypatch.setattr(pipeline.subprocess, "run", explode)
     runner = Runner(dry_run=True)
-    runner.run(Config(dataset=DS), select(None, None, None))
+    runner.run(Config(split=DS), select(None, None, None))
     assert [c[2] for c in runner.ran] == [
         "comptail.data.screen", "comptail.data.chains", "comptail.data.validate",
         "comptail.freq.pvtable", "comptail.analysis.stratification",
@@ -157,24 +157,24 @@ def test_a_dry_run_launches_no_subprocess(data_dir, monkeypatch):
 
 def test_the_design_contract_is_asserted_not_assumed(data_dir):
     # --min-cell equals --per-cell, so a pool that cannot supply the design exits non-zero.
-    cmd = select(None, None, ["stratify"])[0].commands(Config(dataset=DS, per_cell=2000))[0]
+    cmd = select(None, None, ["stratify"])[0].commands(Config(split=DS, per_cell=2000))[0]
     assert cmd[cmd.index("--per-cell") + 1] == "2000"
     assert cmd[cmd.index("--min-cell") + 1] == "2000"
 
 
 def test_the_sweep_stages_run_against_the_stratified_subset(data_dir):
-    cfg = Config(dataset=DS)
+    cfg = Config(split=DS)
     cmd = select(None, None, ["sweep-open"])[0].commands(cfg)[0]
-    assert cmd[cmd.index("--dataset") + 1] == f"{DS}_stratified"
+    assert cmd[cmd.index("--split") + 1] == f"{DS}_stratified"
     assert cmd[2] == "comptail.agent.sweep"
 
 
 def test_no_figure_is_drawn_before_its_ladder_finishes(data_dir):
-    assert figure_commands(Config(dataset=DS)) == []
+    assert figure_commands(Config(split=DS)) == []
 
 
 def test_the_cross_condition_figure_waits_for_both_ladders(data_dir, monkeypatch):
-    cfg = Config(dataset=DS, efforts=("none",))
+    cfg = Config(split=DS, efforts=("none",))
     done = {CLOSED_BOOK}
     monkeypatch.setattr(pipeline, "sweep_complete", lambda _c, cond: cond in done)
     monkeypatch.setattr(pipeline, "has_scenarios", lambda _c: True)
@@ -187,7 +187,7 @@ def test_the_cross_condition_figure_waits_for_both_ladders(data_dir, monkeypatch
 
 
 def test_figures_are_gated_on_the_design_carrying_scenario_letters(data_dir, monkeypatch):
-    cfg = Config(dataset=DS, efforts=("none",))
+    cfg = Config(split=DS, efforts=("none",))
     monkeypatch.setattr(pipeline, "sweep_complete", lambda _c, cond: cond == CLOSED_BOOK)
     monkeypatch.setattr(pipeline, "has_scenarios", lambda _c: False)
     assert "factorial-all" not in [c[3] for c in figure_commands(cfg)]
@@ -195,7 +195,7 @@ def test_figures_are_gated_on_the_design_carrying_scenario_letters(data_dir, mon
 
 # --- the sbatch chain --------------------------------------------------------
 def test_the_sbatch_chain_is_one_job_per_script_each_depending_on_the_last():
-    plan = sbatch_plan(Config(dataset=DS), select("screen", "report", None))
+    plan = sbatch_plan(Config(split=DS), select("screen", "report", None))
     scripts = [next(a for a in cmd if a.endswith(".slurm")).split("/")[-1] for cmd in plan]
     assert scripts == ["run_pipeline.slurm", "run_reasoning_sweep.slurm",
                        "run_search_sweep.slurm"]
@@ -204,7 +204,7 @@ def test_the_sbatch_chain_is_one_job_per_script_each_depending_on_the_last():
 
 
 def test_the_data_job_takes_the_pool_and_the_sweep_jobs_the_design():
-    plan = sbatch_plan(Config(dataset=DS), select("screen", "report", None))
+    plan = sbatch_plan(Config(split=DS), select("screen", "report", None))
     assert plan[0][-3] == DS
     assert plan[1][-3] == f"{DS}_stratified"
     assert plan[2][-3] == f"{DS}_stratified"

@@ -50,7 +50,7 @@ trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
 REPO_DIR=/home/mbrownr1/comptail
 cd "$REPO_DIR"
 
-DATASET="${1:-film_director_birthplace}"
+SPLIT="${1:-film_director_birthplace}"
 MODEL="${2:-Qwen/Qwen3.5-9B}"
 SEED="${3:-0}"
 PER_CELL="${PER_CELL:-2000}"
@@ -66,28 +66,28 @@ eval "$(conda shell.bash hook)"
 conda activate comptail
 set -u
 
-echo ">>> pipeline  dataset=$DATASET  per_cell=$PER_CELL  stages=$FROM..$TO"
+echo ">>> pipeline  split=$SPLIT  per_cell=$PER_CELL  stages=$FROM..$TO"
 python -u -m comptail.pipeline \
-  --dataset "$DATASET" \
+  --split "$SPLIT" \
   --model "$MODEL" \
   --per-cell "$PER_CELL" \
   --seed "$SEED" \
   --from "$FROM" \
   --to "$TO"
 
-DESIGN="$(python -m comptail.data.paths items "${DATASET}_stratified" --relative)"
+DESIGN="$(python -m comptail.data.paths items "${SPLIT}_stratified" --relative)"
 if [ -f "$DESIGN" ]; then
   echo ">>> design: $(wc -l < "$DESIGN") items -> $DESIGN"
   echo ">>> rendering the popularity histogram and the cell occupancy chart"
-  python -m comptail.analysis.plots freq-hist-compare --dataset "$DATASET" || true
-  python -m comptail.analysis.plots cell-occupancy --dataset "$DATASET" || true
+  python -m comptail.analysis.plots freq-hist-compare --split "$SPLIT" || true
+  python -m comptail.analysis.plots cell-occupancy --split "$SPLIT" || true
 fi
 
 cat <<EOF
 
 >>> data half complete. Review the per-cell counts above, then commit GPU time:
-      sbatch scripts/run_reasoning_sweep.slurm ${DATASET}_stratified $MODEL $SEED
-      sbatch scripts/run_search_sweep.slurm    ${DATASET}_stratified $MODEL $SEED
+      sbatch scripts/run_reasoning_sweep.slurm ${SPLIT}_stratified $MODEL $SEED
+      sbatch scripts/run_search_sweep.slurm    ${SPLIT}_stratified $MODEL $SEED
     and once both ladders finish:
-      python -m comptail.analysis.report --dataset ${DATASET}_stratified --model $MODEL
+      python -m comptail.analysis.report --split ${SPLIT}_stratified --model $MODEL
 EOF
