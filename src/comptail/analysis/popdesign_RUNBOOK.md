@@ -69,12 +69,12 @@ importance. This is recorded in `design.json` under `estimand`.
 ## 2. Bundle layout
 
 `design` writes one self-contained directory (default
-`data/eval_designs/popstrat/sample_sweep_seed{SEED}/`). The `sample_sweep_seed{SEED}` name is
-kept so the existing readers (`analysis.sample_sweep`, `analysis.compgap`, `analysis.bridges`)
-work unchanged with `--design-root data/eval_designs/popstrat`.
+`data/eval_runs/designs/popstrat/seed{SEED}/`). The existing readers (`analysis.sample_sweep`,
+`analysis.compgap`, `analysis.bridges`) read it unchanged with
+`--design-root data/eval_runs/designs/popstrat`.
 
 ```
-sample_sweep_seed0/
+seed0/
   RUNBOOK.md             this file
   design.json            parameters, code commit + dirty flag, per-hop and per-split strata counts
   items.csv              one row per sampled item: item_id, split, hops, stratum, decade,
@@ -152,8 +152,8 @@ splits built**, not more items.
 conda activate comptail
 python -m comptail.analysis.popdesign design --seed 0          # defaults: 50 splits/hop, 2,000 items/hop
 python -m comptail.analysis.popdesign check \
-    --design-dir data/eval_designs/popstrat/sample_sweep_seed0 --per-task 8
-tar -C data/eval_designs/popstrat -czf popstrat_seed0.tgz sample_sweep_seed0 --exclude='*/results' --exclude='*/reports'
+    --design-dir data/eval_runs/designs/popstrat/seed0 --per-task 8
+tar -C data/eval_runs/designs/popstrat -czf popstrat_seed0.tgz seed0 --exclude='*/results' --exclude='*/reports'
 ```
 
 - `design` refuses to overwrite a frozen design. `--force` redraws it, but only if no `results/`
@@ -188,7 +188,7 @@ pytest -q tests/test_popdesign.py    # offline, should pass in seconds
 
 ```bash
 mkdir -p /scratch/$USER/popstrat && tar -C /scratch/$USER/popstrat -xzf popstrat_seed0.tgz
-export DESIGN_DIR=/scratch/$USER/popstrat/sample_sweep_seed0
+export DESIGN_DIR=/scratch/$USER/popstrat/seed0
 python -m comptail.analysis.popdesign check --design-dir "$DESIGN_DIR" --per-task 8
 ```
 
@@ -260,8 +260,8 @@ python -m comptail.analysis.popdesign report --design-dir "$DESIGN_DIR" --model 
 
 ```bash
 # from the home cluster
-rsync -av <target>:/scratch/$USER/popstrat/sample_sweep_seed0/results/ \
-    data/eval_designs/popstrat/sample_sweep_seed0/results/
+rsync -av <target>:/scratch/$USER/popstrat/seed0/results/ \
+    data/eval_runs/designs/popstrat/seed0/results/
 ```
 
 Copy only `results/` back. The rest of the home design directory is already the same frozen
@@ -273,10 +273,10 @@ design.
 
 ```bash
 python -m comptail.analysis.popdesign report \
-    --design-dir data/eval_designs/popstrat/sample_sweep_seed0 --model Qwen/Qwen3.5-9B
+    --design-dir data/eval_runs/designs/popstrat/seed0 --model Qwen/Qwen3.5-9B
 # pooled acc-vs-pv_geomean figures (home cluster: needs the freq tables)
-python -m comptail.analysis.sample_sweep --seed 0 --design-root data/eval_designs/popstrat \
-    --results-root data/eval_designs/popstrat/sample_sweep_seed0 --model Qwen/Qwen3.5-9B
+python -m comptail.analysis.sample_sweep --seed 0 --design-root data/eval_runs/designs/popstrat \
+    --results-root data/eval_runs/designs/popstrat/seed0 --model Qwen/Qwen3.5-9B
 ```
 
 `report` prints, and writes `reports/summary__{model_tag}__{condition}.csv` and `cells__…csv`:

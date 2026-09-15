@@ -1543,7 +1543,7 @@ def plot_acc_vs_geomean_hops(
     ax.legend(title="hop depth (viridis, light=shallow)", frameon=False, fontsize=8, title_fontsize=8)
     fig.tight_layout()
 
-    out = FIGURES_DIR / "joint" / condition
+    out = FIGURES_DIR / "eval_runs" / "crosshop_popularity" / condition
     out.mkdir(parents=True, exist_ok=True)
     name = f"acc_vs_geomean_hops__{model_tag(model)}__{effort or 'default'}.png"
     fig.savefig(out / name, dpi=150)

@@ -16,11 +16,11 @@
 # of 10 splits per hop count 2..12 (110 total; 6-hop and 9-hop top up with their largest sub-500
 # pools since fewer than 10 clear a flat 500-item floor there), 500 items each (fewer for a
 # topped-up split, capped at its own pool size), under
-# data/eval_designs/sample_sweep_seed${SEED}/. One array task = one split, run through the
+# data/eval_runs/designs/uniform/seed${SEED}/. One array task = one split, run through the
 # closed-book [none low medium high] ladder via eval.sweep (xhigh is not part of this design;
 # it lands later). Results and traces land under the manifest's own root, never
 # data/results/, so this never collides with a full-split sweep of the same pool:
-#   data/eval_designs/sample_sweep_seed${SEED}/results/{model_tag}/{n}-hop/{split}/closed-book/{effort}/
+#   data/eval_runs/designs/uniform/seed${SEED}/results/{model_tag}/{n}-hop/{split}/closed-book/{effort}/
 #
 # UNTHROTTLED by decision: this cluster's one debug node has 10 GPUs and another sweep (job 18564
 # at submission time) already holds 8 of them. This array requests 1 GPU/task with no `%N` cap, so
@@ -54,8 +54,8 @@ nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader
 
 SEED="${1:-0}"
 MODEL="${2:-Qwen/Qwen3.5-9B}"
-DESIGN_ROOT="data/eval_designs"
-DESIGN_DIR="$DESIGN_ROOT/sample_sweep_seed${SEED}"
+DESIGN_ROOT="data/eval_runs/designs/uniform"
+DESIGN_DIR="$DESIGN_ROOT/seed${SEED}"
 # NOT $DESIGN_DIR/results: `out_path_for`/`results_dir` already append a "results/" segment
 # under whatever root they are given, so this root is the design dir itself.
 RESULTS_ROOT="$DESIGN_DIR"

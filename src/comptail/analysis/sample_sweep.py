@@ -316,7 +316,7 @@ def render_all(
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--design-root", default="data/eval_designs")
+    ap.add_argument("--design-root", default="data/eval_runs/designs/uniform")
     ap.add_argument("--model", required=True)
     ap.add_argument("--efforts", nargs="+", default=["none", "low", "medium", "high"])
     ap.add_argument("--results-root", required=True)

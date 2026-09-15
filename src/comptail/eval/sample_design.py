@@ -124,8 +124,8 @@ def build_manifest(
 
 
 def manifest_path(seed: int, root: Path | str | None = None) -> Path:
-    base = Path(root) if root is not None else Path("data/eval_designs")
-    return base / f"sample_sweep_seed{seed}" / "manifest.json"
+    base = Path(root) if root is not None else Path("data/eval_runs/designs/uniform")
+    return base / f"seed{seed}" / "manifest.json"
 
 
 def dump_manifest(manifest: SweepManifest, path: Path) -> None:
@@ -171,7 +171,7 @@ def main() -> None:
         "--absolute-min-items", type=int, default=DEFAULT_ABSOLUTE_MIN_ITEMS,
         help="floor a topped-up hop's thinnest pool must still clear",
     )
-    ap.add_argument("--out-root", default="data/eval_designs")
+    ap.add_argument("--out-root", default="data/eval_runs/designs/uniform")
     args = ap.parse_args()
 
     manifest = build_manifest(

@@ -13,7 +13,7 @@
 #SBATCH --array=0-3
 
 # The 12-hop composition test: the 500-item tail-sampled `hop12` layer of the frozen
-# data/eval_designs/tailsample/seed0 design (percentile-trimmed [2,98], inverse-log10-decade-size
+# data/eval_runs/designs/tailsample/seed0 design (percentile-trimmed [2,98], inverse-log10-decade-size
 # multinomial draw over the 18 real 12-hop splits — see analysis/tailsample.py), evaluated at every
 # prefix depth 1..12 by running the ordinary eval/runner.py ladder, which already asks every
 # prefix_question for an N-hop item (correct_hops / correct_prefixes / correct_full), so no
@@ -22,7 +22,7 @@
 # One INDEPENDENT array task per reasoning-effort rung (none/low/medium/high — xhigh omitted by
 # request), each on its own GPU with its own model load, restricted to the frozen item_ids via
 # --item-ids-file. Results land under
-#   data/eval_designs/tailsample/seed0/results/{model_tag}/{n}-hop/{split}/closed-book/{effort}/
+#   data/eval_runs/designs/tailsample/seed0/results/{model_tag}/{n}-hop/{split}/closed-book/{effort}/
 #     results_{split}.jsonl (+ traces + run_meta.json)
 # --out-root keeps this subsampled run out of the standard data/results/ tree so it can never
 # collide with (or be mistaken for) a full-split sweep of the same splits.
@@ -38,7 +38,7 @@ trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
 REPO_DIR=/home/mbrownr1/comptail
 cd "$REPO_DIR"
 
-DESIGN_DIR=data/eval_designs/tailsample/seed0
+DESIGN_DIR=data/eval_runs/designs/tailsample/seed0
 ITEM_IDS_FILE="$DESIGN_DIR/item_ids/hop12.json"
 SPLITS_FILE="$DESIGN_DIR/splits/hop12.txt"
 OUT_ROOT="$DESIGN_DIR/results"

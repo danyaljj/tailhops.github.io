@@ -55,7 +55,7 @@ conda activate comptail
 set -u
 
 MODEL="gpt-5.6-sol"
-RESULTS_ROOT="$REPO_DIR/data/results_megahop30_sol/results/$MODEL"
+RESULTS_ROOT="$REPO_DIR/data/eval_runs/results/megahopjoint_sol/results/$MODEL"
 
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 echo ">>> recovery task idx=$IDX model=$MODEL"

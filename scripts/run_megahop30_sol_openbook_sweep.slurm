@@ -12,7 +12,7 @@
 #SBATCH --array=0-81%2
 #
 # The H3 open-book (agentic web-search) condition for gpt-5.6-sol, over the SAME megahop30 joint
-# sample the closed-book sweep used (data/eval_designs/megahop30_joint_sol_seed0/combos.tsv — 82
+# sample the closed-book sweep used (data/eval_runs/designs/megahopjoint_sol/seed0/combos.tsv — 82
 # (hop, split) combos, item_ids fixed by that design).
 #
 # COMPOSED QUESTION ONLY: `agent.gateway`'s normal path (`run_search_eval`) runs one episode per
@@ -30,7 +30,7 @@
 # simultaneous gateway requests at a time.
 #
 # Results land under a dedicated root so this never collides with the closed-book tree:
-#   data/results_megahop30_sol_openbook/results/{model_tag}/{n}-hop/{split}/open-book/{effort}/
+#   data/eval_runs/results/megahopjoint_sol_openbook/results/{model_tag}/{n}-hop/{split}/open-book/{effort}/
 #
 # Queue everything:
 #   sbatch scripts/run_megahop30_sol_openbook_sweep.slurm
@@ -59,9 +59,9 @@ conda activate comptail
 set -u
 
 MODEL="gpt-5.6-sol"
-DESIGN_DIR="$REPO_DIR/data/eval_designs/megahop30_joint_sol_seed0"
+DESIGN_DIR="$REPO_DIR/data/eval_runs/designs/megahopjoint_sol/seed0"
 COMBOS="$DESIGN_DIR/combos.tsv"
-OUT_ROOT="$REPO_DIR/data/results_megahop30_sol_openbook"
+OUT_ROOT="$REPO_DIR/data/eval_runs/results/megahopjoint_sol_openbook"
 EFFORTS=(none low medium high)
 
 IDX="${SLURM_ARRAY_TASK_ID:-0}"

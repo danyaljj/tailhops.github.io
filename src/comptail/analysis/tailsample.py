@@ -24,7 +24,7 @@ from comptail.data.paths import freq_table_path, results_dir
 from comptail.eval.sample_design import pool_counts_by_hop
 from comptail.freq.pvtable import geomean_freq
 
-DEFAULT_ROOT = "data/eval_designs/tailsample"
+DEFAULT_ROOT = "data/eval_runs/designs/tailsample"
 DEFAULT_N_PER_LAYER = 500
 DEFAULT_LO_PCT = 2.0
 DEFAULT_HI_PCT = 98.0

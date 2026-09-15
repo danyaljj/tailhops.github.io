@@ -12,11 +12,11 @@
 #SBATCH --array=0-81%8
 #
 # gpt-5-mini-2025-08-07 run over the SAME joint sample as run_megahop30_sol_sweep.slurm
-# (data/eval_designs/megahop30_joint_sol_seed0, seed 0: 30 items per hop depth 2..12 drawn
+# (data/eval_runs/designs/megahopjoint_sol/seed0, seed 0: 30 items per hop depth 2..12 drawn
 # randomly from the joint of every split at that depth), so gpt-5-mini and gpt-5.6-sol are
 # scored on identical items for a fair comparison. Results land under the same OUT_ROOT as the
 # sol sweep, keyed by model_tag, so nothing collides:
-#   data/results_megahop30_sol/results/gpt-5-mini-2025-08-07/{n}-hop/{split}/closed-book/{effort}/
+#   data/eval_runs/results/megahopjoint_sol/results/gpt-5-mini-2025-08-07/{n}-hop/{split}/closed-book/{effort}/
 #
 # Unlike gpt-5.6-sol, gpt-5-mini accepts "minimal" as its lowest reasoning-effort rung (this is
 # the same ladder the original single-split-per-hop gpt-5-mini megahop30 sweep used), so the
@@ -52,9 +52,9 @@ conda activate comptail
 set -u
 
 MODEL="gpt-5-mini-2025-08-07"
-DESIGN_DIR="$REPO_DIR/data/eval_designs/megahop30_joint_sol_seed0"
+DESIGN_DIR="$REPO_DIR/data/eval_runs/designs/megahopjoint_sol/seed0"
 COMBOS="$DESIGN_DIR/combos.tsv"
-OUT_ROOT="$REPO_DIR/data/results_megahop30_sol"
+OUT_ROOT="$REPO_DIR/data/eval_runs/results/megahopjoint_sol"
 EFFORTS=(minimal low medium high)
 
 IDX="${SLURM_ARRAY_TASK_ID:-0}"

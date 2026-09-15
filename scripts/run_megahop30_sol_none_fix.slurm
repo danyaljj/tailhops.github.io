@@ -19,7 +19,7 @@
 #
 # This re-runs ONLY the model's real lowest rung, "none", over the same 82 (hop, split)
 # combos and the same item_ids samples, writing into the same
-# data/results_megahop30_sol/results/gpt-5.6-sol/{n}-hop/{split}/closed-book/none/ tree the
+# data/eval_runs/results/megahopjoint_sol/results/gpt-5.6-sol/{n}-hop/{split}/closed-book/none/ tree the
 # stale closed-book/minimal/ dirs were deleted from.
 
 set -euo pipefail
@@ -44,9 +44,9 @@ conda activate comptail
 set -u
 
 MODEL="gpt-5.6-sol"
-DESIGN_DIR="$REPO_DIR/data/eval_designs/megahop30_joint_sol_seed0"
+DESIGN_DIR="$REPO_DIR/data/eval_runs/designs/megahopjoint_sol/seed0"
 COMBOS="$DESIGN_DIR/combos.tsv"
-OUT_ROOT="$REPO_DIR/data/results_megahop30_sol"
+OUT_ROOT="$REPO_DIR/data/eval_runs/results/megahopjoint_sol"
 
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 LINE=$(awk -F'\t' -v i="$IDX" '$1==i {print; found=1} END{if(!found) exit 1}' "$COMBOS") \

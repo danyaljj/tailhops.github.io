@@ -16,7 +16,7 @@
 # prefix controls). Unlike run_popstrat_sweep.slurm's bundle, this design copies no items.jsonl —
 # it reads this checkout's own data tree, so it is reproducible on THIS cluster only.
 #
-#   DESIGN_DIR   (required) e.g. data/eval_designs/tailsample/seed0
+#   DESIGN_DIR   (required) e.g. data/eval_runs/designs/tailsample/seed0
 #   MODEL        HF model id                       default Qwen/Qwen3.5-9B
 #   EFFORTS      ':'-joined rungs                   default none:low:medium:high
 #   DECODE_SEED  vLLM decoding seed                 default 0
@@ -26,9 +26,9 @@
 #
 # Submit from the checkout root, one array index per layer:
 #   python -m comptail.analysis.tailsample design --seed 0
-#   N=$(wc -l < data/eval_designs/tailsample/seed0/layers.txt)
+#   N=$(wc -l < data/eval_runs/designs/tailsample/seed0/layers.txt)
 #   sbatch -A <account> -p <gpu-partition> --array=0-$((N - 1)) \
-#     --export=ALL,DESIGN_DIR=data/eval_designs/tailsample/seed0,MODEL=Qwen/Qwen3.5-9B \
+#     --export=ALL,DESIGN_DIR=data/eval_runs/designs/tailsample/seed0,MODEL=Qwen/Qwen3.5-9B \
 #     scripts/run_tailsample_sweep.slurm
 #
 # Resumable: a (layer, rung) with a run_meta_full.json for THIS model is skipped, so resubmitting

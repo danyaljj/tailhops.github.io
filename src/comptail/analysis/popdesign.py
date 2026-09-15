@@ -34,7 +34,7 @@ from comptail.eval.sample_design import (
 )
 from comptail.freq.pvtable import geomean_freq
 
-DEFAULT_ROOT = "data/eval_designs/popstrat"
+DEFAULT_ROOT = "data/eval_runs/designs/popstrat"
 DEFAULT_SPLITS_PER_HOP = 50
 DEFAULT_ITEMS_PER_HOP = 2000
 DEFAULT_MIN_ITEMS = 100
