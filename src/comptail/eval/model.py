@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -182,7 +183,9 @@ class VLLMBackend:
         }
         # Qwen3.5's chat template spends the opening `<think>` on the prompt, so re-attach
         # it and hand downstream code the same trace shape every other backend produces.
-        self._reattach_think_open = chat and enable_thinking and is_qwen35(model)
+        self._reattach_think_open = chat and enable_thinking and (
+            is_qwen35(model) or is_qwen38(model)
+        )
         if thinking_token_budget is not None:
             # Without a reasoning parser vLLM silently ignores the budget, so default to
             # `qwen3` (verified for both Qwen families; other families must pass their own).
@@ -241,6 +244,25 @@ class VLLMBackend:
         if getattr(self, "reasoning_effort", None) is not None:
             kwargs["reasoning_effort"] = self.reasoning_effort
         return kwargs
+
+    def _native_conversation(self, conversation: list[dict[str, str]]) -> list[dict[str, str]]:
+        """Expose prior Qwen3.8 reasoning in the field its multi-turn template expects."""
+        if not is_qwen38(self.model):
+            return conversation
+        converted = []
+        for message in conversation:
+            if message.get("role") == "assistant" and message.get("content", "").startswith(
+                _THINK_OPEN
+            ) and "</think>" in message["content"]:
+                reasoning, answer = message["content"].split("</think>", 1)
+                converted.append({
+                    **message,
+                    "reasoning_content": reasoning[len(_THINK_OPEN):].strip(),
+                    "content": answer.strip(),
+                })
+            else:
+                converted.append(message)
+        return converted
 
     def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
         return self.generate_many([prompt], max_new_tokens=max_new_tokens)[0]
@@ -366,7 +388,7 @@ class VLLMBackend:
             raise ValueError("chat_many needs a backend built with chat=True")
         if not conversations:
             return []
-        convs: list[Any] = list(conversations)
+        convs: list[Any] = [self._native_conversation(conv) for conv in conversations]
         if thinking_budgets is None:
             params: Any = self._params(max_new_tokens)
         else:
@@ -456,7 +478,9 @@ class TransformersBackend:
         self.reasoning_effort = reasoning_effort
         self.system = system
         # See VLLMBackend.__init__ — Qwen3.5's template spends the opener on the prompt.
-        self._reattach_think_open = chat and enable_thinking and is_qwen35(model)
+        self._reattach_think_open = chat and enable_thinking and (
+            is_qwen35(model) or is_qwen38(model)
+        )
         self._sampling: dict[str, Any] = {
             "temperature": temperature, "top_p": top_p, "top_k": top_k,
             "min_p": min_p, "presence_penalty": presence_penalty, "seed": seed,
@@ -702,12 +726,60 @@ class OpenAIChatBackend:
         return gens
 
 
+class WorkersAIChatBackend(OpenAIChatBackend):
+    """WSE Workers AI chat-completions route, sharing gateway fan-out and retry behavior."""
+
+    def generate(self, prompt: str, *, max_new_tokens: int = 64) -> Generation:
+        params: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_completion_tokens": self.max_completion_tokens,
+        }
+        if self.reasoning_effort == "none":
+            params["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        elif self.reasoning_effort is not None:
+            params["reasoning_effort"] = self.reasoning_effort
+        resp = self._client.chat.completions.create(**params)
+        choice = resp.choices[0]
+        content = choice.message.content or ""
+        answer = content.strip().split("\n", 1)[0].strip() if self.first_line_only else content.strip()
+        usage = resp.usage
+        details = getattr(usage, "completion_tokens_details", None)
+        return Generation(
+            text=answer,
+            n_reasoning_tokens=getattr(details, "reasoning_tokens", None),
+            n_output_tokens=getattr(usage, "completion_tokens", None),
+            finish_reason=choice.finish_reason,
+        )
+
+    def generate_iter(
+        self, prompts: list[str], *, max_new_tokens: int = 64
+    ) -> Iterator[tuple[int, Generation]]:
+        """Keep one project key below its RPM cap and never freeze a 429 as an answer."""
+        import openai
+
+        interval = float(os.environ.get("COMPTAIL_WORKERS_MIN_INTERVAL", "2"))
+        last_request = 0.0
+        for idx, prompt in enumerate(prompts):
+            for attempt in range(10):
+                time.sleep(max(0.0, interval - (time.monotonic() - last_request)))
+                last_request = time.monotonic()
+                try:
+                    yield idx, self.generate(prompt, max_new_tokens=max_new_tokens)
+                    break
+                except openai.RateLimitError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(60)
+
+
 def load_backend(name: str = "vllm", **kwargs) -> ModelBackend:
     """Factory: `load_backend("vllm" | "transformers" | "openai")`."""
     backends = {
         "vllm": VLLMBackend,
         "transformers": TransformersBackend,
         "openai": OpenAIChatBackend,
+        "workers-ai": WorkersAIChatBackend,
     }
     if name not in backends:
         raise ValueError(f"unknown backend {name!r}; choose from {sorted(backends)}")

@@ -24,6 +24,7 @@
 #   PER_TASK     splits per array task             default 8, must match the `check` array range
 #   DECODE_SEED  vLLM decoding seed                default 0
 #   GPU_MEM      vLLM gpu_memory_utilization       default 0.90
+#   TENSOR_PARALLEL_SIZE  GPUs per model            default 1
 #   CONDA_ENV    conda env holding comptail+vllm   default comptail
 #   REPO_DIR     the comptail checkout             default the sbatch submit dir
 #
@@ -45,6 +46,7 @@ EFFORTS="${EFFORTS:-none:low:medium:high}"
 PER_TASK="${PER_TASK:-8}"
 DECODE_SEED="${DECODE_SEED:-0}"
 GPU_MEM="${GPU_MEM:-0.90}"
+TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-1}"
 CONDA_ENV="${CONDA_ENV:-comptail}"
 CONDITION=closed-book
 
@@ -57,6 +59,9 @@ eval "$(conda shell.bash hook)"
 conda activate "$CONDA_ENV"
 set -u
 export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}"
+export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-13.2}"
+export PATH="$CUDA_HOME/bin:$PATH"
+export HF_HUB_OFFLINE=1
 
 # Every item read resolves inside the bundle, never the checkout's own (probably empty) data tree.
 export COMPTAIL_DATA_DIR="$DESIGN_DIR/data"
@@ -101,6 +106,7 @@ for EFFORT in "${RUNGS[@]}"; do
         --effort "$EFFORT" \
         --backend vllm \
         --gpu-mem "$GPU_MEM" \
+        --tensor-parallel-size "$TENSOR_PARALLEL_SIZE" \
         --seed "$DECODE_SEED" \
         --out-root "$DESIGN_DIR"; then
       rc=0

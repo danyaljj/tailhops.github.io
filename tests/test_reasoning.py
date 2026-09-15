@@ -91,11 +91,13 @@ def test_has_closed_trace_accepts_both_families():
 # --- effort ladder + chat prompt -----------------------------------------
 
 def test_effort_ladder_order_and_shape():
-    assert list(EFFORT_LEVELS) == ["none", "low", "medium", "high", "xhigh"]
-    budgets = [lvl.max_new_tokens for lvl in EFFORT_LEVELS.values()]
+    assert list(EFFORT_LEVELS) == ["none", "thinking", "low", "medium", "high", "xhigh"]
+    budgets = [EFFORT_LEVELS[e].max_new_tokens for e in ("none", "low", "medium", "high", "xhigh")]
     assert budgets == sorted(budgets)  # monotonically increasing
     assert EFFORT_LEVELS["none"].enable_thinking is False  # thinking off
     assert all(lvl.enable_thinking for lvl in list(EFFORT_LEVELS.values())[1:])  # on otherwise
+    assert EFFORT_LEVELS["thinking"].thinking_token_budget is None
+    assert EFFORT_LEVELS["thinking"].reasoning_end_str is None
 
 
 def test_chat_prompt_none_is_terse():

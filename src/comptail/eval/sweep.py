@@ -41,7 +41,9 @@ def main() -> None:
     )
     args = ap.parse_args()
     efforts = args.efforts if args.efforts is not None else (
-        NATIVE_EFFORTS if native_effort_model(args.model) else EFFORT_LEVELS
+        NATIVE_EFFORTS if native_effort_model(args.model) else tuple(
+            effort for effort in EFFORT_LEVELS if effort != "thinking"
+        )
     )
 
     for effort in efforts:

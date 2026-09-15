@@ -29,7 +29,7 @@ def test_vllm_native_chat_passes_effort_without_budget_or_continuation():
     backend.reasoning_effort = "medium"
     backend.thinking_token_budget = None
     backend.reasoning_end_str = None
-    backend._reattach_think_open = False
+    backend._reattach_think_open = True
     backend._sampling = dict.fromkeys(
         ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "seed")
     )
@@ -37,7 +37,7 @@ def test_vllm_native_chat_passes_effort_without_budget_or_continuation():
 
     def chat(conversations, params, **kwargs):
         calls.append((conversations, params, kwargs))
-        out = SimpleNamespace(text="<think>brief</think>\nAnswer: X", token_ids=[],
+        out = SimpleNamespace(text="brief</think>\nAnswer: X", token_ids=[],
                               logprobs=[], finish_reason="stop")
         return [SimpleNamespace(outputs=[out])]
 
@@ -45,12 +45,28 @@ def test_vllm_native_chat_passes_effort_without_budget_or_continuation():
     backend._llm = SimpleNamespace(chat=chat)
     [gen] = backend.generate_many(["q"], max_new_tokens=65536)
     assert gen.finish_reason == "stop"
+    assert gen.text.startswith("<think>\nbrief")
     assert len(calls) == 1
     assert calls[0][2]["chat_template_kwargs"] == {
         "enable_thinking": True, "reasoning_effort": "medium"
     }
     assert "thinking_token_budget" not in calls[0][1]
     assert calls[0][1]["max_tokens"] == 65536
+
+
+def test_native_multiturn_preserves_reasoning_without_nested_think_tags():
+    backend = object.__new__(VLLMBackend)
+    backend.model = "Qwen/Qwen3.8-27B"
+    messages = [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "<think>step one</think>\nAnswer: X"},
+        {"role": "user", "content": "follow-up"},
+    ]
+    converted = backend._native_conversation(messages)
+    assert converted[1] == {
+        "role": "assistant", "reasoning_content": "step one", "content": "Answer: X"
+    }
+    assert messages[1]["content"].startswith("<think>")
 
 
 def test_qwen38_uses_its_recommended_thinking_sampling():

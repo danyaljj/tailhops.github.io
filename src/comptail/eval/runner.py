@@ -91,6 +91,9 @@ EFFORT_LEVELS: dict[str, EffortLevel] = {
     "none": EffortLevel(
         False, 64, " Reply with only the short final answer, nothing else.", None
     ),
+    # Binary native thinking toggle for models without a trained effort dial. There is no
+    # thinking-token budget or forced transition; max_new_tokens is only a generation guard.
+    "thinking": EffortLevel(True, 65536, _INSTRUCTION),
     "low": EffortLevel(True, 1280, _INSTRUCTION, 1024, _REASONING_END_STR),
     "medium": EffortLevel(True, 4352, _INSTRUCTION, 4096, _REASONING_END_STR),
     "high": EffortLevel(True, 8448, _INSTRUCTION, 8192, _REASONING_END_STR),
@@ -676,7 +679,7 @@ def main() -> None:
         default=["all"],
         help="one or more splits, run in-process under a single model load, or 'all'",
     )
-    ap.add_argument("--backend", choices=["vllm", "transformers", "openai"], default="vllm")
+    ap.add_argument("--backend", choices=["vllm", "transformers", "openai", "workers-ai"], default="vllm")
     ap.add_argument(
         "--model",
         default=None,
@@ -720,6 +723,10 @@ def main() -> None:
         "--gpu-mem", type=float, default=0.90, help="vLLM gpu_memory_utilization (vllm only)"
     )
     ap.add_argument(
+        "--tensor-parallel-size", type=int, default=1,
+        help="number of GPUs sharding one vLLM model (vllm only)",
+    )
+    ap.add_argument(
         "--item-ids-file", default=None,
         help="json list of item_ids to restrict a split to (a fixed random sample), applied "
         "before --limit",
@@ -742,18 +749,23 @@ def main() -> None:
     meta: dict | None
 
     # --- gateway path: sweep the OpenAI reasoning budgets ---
-    if args.backend == "openai":
+    if args.backend in ("openai", "workers-ai"):
         model = args.model or config.GATEWAY_MODEL or config.DEFAULT_MODEL
-        base_url = args.base_url or config.GATEWAY_BASE_URL
+        base_url = args.base_url or (
+            "https://gateway.engineering.jhu.edu/gateway/workers-ai/v1"
+            if args.backend == "workers-ai" else config.GATEWAY_BASE_URL
+        )
         efforts = (
             OPENAI_REASONING_EFFORTS if args.reasoning_effort == "all"
             else [args.reasoning_effort]
         )
+        if args.backend == "workers-ai" and any(e not in ("none", "low", "medium", "xhigh") for e in efforts):
+            raise ValueError("Workers AI Qwen3.8 efforts are none, low, medium, xhigh")
         host = urlparse(base_url).netloc if base_url else None
         for budget in efforts:
             print(f"== reasoning_effort={budget} ==")
             backend = load_backend(
-                "openai",
+                args.backend,
                 model=model,
                 base_url=base_url,
                 api_key=config.GATEWAY_API_KEY,
@@ -764,7 +776,8 @@ def main() -> None:
             for name in splits:
                 out_path = out_path_for(name, "openai", model, budget, root=args.out_root)
                 traces_path = out_path.parent / f"traces_{name}.jsonl"
-                meta = {"model": model, "reasoning_effort": budget, "gateway_host": host}
+                meta = {"model": model, "backend": args.backend,
+                        "reasoning_effort": budget, "gateway_host": host}
                 # effort=None because the gateway's visible content is already the final answer.
                 run_one(
                     name, backend, condition, args.limit, args.max_new_tokens,
@@ -780,6 +793,7 @@ def main() -> None:
     backend_kwargs: dict = {}
     if args.backend == "vllm":
         backend_kwargs["gpu_memory_utilization"] = args.gpu_mem
+        backend_kwargs["tensor_parallel_size"] = args.tensor_parallel_size
     if model is not None:
         backend_kwargs["model"] = model
     if reasoning:
@@ -807,7 +821,7 @@ def main() -> None:
             lever = (
                 "native_reasoning_effort" if native and level.enable_thinking
                 else "thinking_token_budget" if level.thinking_token_budget is not None
-                else "thinking_off"
+                else "thinking_on" if level.enable_thinking else "thinking_off"
             )
             meta = {
                 "model": model, "effort": args.effort,

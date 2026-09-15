@@ -66,5 +66,5 @@ Qwen/Qwen3.8-27B --effort low` or the equivalent `comptail.agent.runner` command
 record `effort_lever: native_reasoning_effort`, the actual `reasoning_effort`, and a null
 `thinking_token_budget` in `run_meta.json`; generated thinking tokens remain measured in traces.
 The native path has no thinking-token cutoff or injected transition. Generation still has a
-65,536-token operational ceiling per call, and retrieval retains its search-turn limit, so check
-`finish_reason` and traces if a response approaches the ceiling.
+65,536-token operational ceiling per call, and retrieval retains its search-turn limit, so inspect
+traces for incomplete responses if a generation approaches the ceiling.
