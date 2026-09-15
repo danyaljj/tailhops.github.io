@@ -1,8 +1,10 @@
-"""Percentile-bucketed eval design: per hop, trim `pv_geomean` to its [lo, hi] percentile range,
-split that range into `n` uniform log-space buckets, and fill each bucket's flat item budget by
-drawing evenly across every eligible split — Daniel's sampling method, frozen into a portable
-bundle the same shape `popdesign.py` builds (reused here rather than re-derived: `eligible_counts`,
-`select_splits`, `allocate`, `write_bundle`, `scored`, `split_balanced`, `check`).
+"""Decade-bucketed eval design: per hop, split `pv_geomean` into fixed powers-of-ten buckets
+(`d2` = 10^2..10^3 views, ...) spanning whatever range the corpus actually has, plus a `zero`
+bucket for a head the closed pageview window never counted, and fill each bucket's flat item
+budget by drawing evenly across every eligible split — Daniel's sampling method, frozen into a
+portable bundle the same shape `popdesign.py` builds (reused here rather than re-derived:
+`eligible_counts`, `select_splits`, `allocate`, `write_bundle`, `scored`, `split_balanced`,
+`check`, `head_column`, `ZERO`).
 """
 
 from __future__ import annotations
@@ -18,11 +20,13 @@ import numpy as np
 import pandas as pd
 
 from comptail.analysis.popdesign import (
+    ZERO,
     _git_state,
     allocate,
     check,
     eligible_counts,
     frozen_ids,
+    head_column,
     scored,
     select_splits,
     split_balanced,
@@ -33,45 +37,58 @@ from comptail.data.paths import freq_table_path
 from comptail.eval.sample_design import SplitDesign, SweepManifest, dump_manifest, manifest_path
 from comptail.freq.pvtable import geomean_freq
 
-DEFAULT_ROOT = "data/eval_designs/bucket"
+DEFAULT_ROOT = "data/eval_runs/designs/decadebucket"
 DEFAULT_ITEMS_PER_HOP = 500
-DEFAULT_N_BUCKETS = 5
-DEFAULT_LO_PCT = 2.0
-DEFAULT_HI_PCT = 98.0
 DEFAULT_SPLITS_PER_HOP = 50
 DEFAULT_MIN_ITEMS = 100
 DEFAULT_PER_TASK = 8
 RUNBOOK = Path(__file__).with_name("bucketdesign_RUNBOOK.md")
 ITEM_COLUMNS = [
-    "item_id", "split", "hops", "bucket", "pv_geomean", "log_pv",
+    "item_id", "split", "hops", "bucket", "pv_geomean",
     "n_bucket_split", "k_bucket_split", "pi_item", "pi_split",
 ]
 _DESIGN_FILES = ("manifest.json", "design.json", "items.csv", "RUNBOOK.md", "splits_all.txt")
 
 
 def pooled_geomean(chosen: list[str]) -> pd.DataFrame:
-    """Every chosen split's frozen items with their `pv_geomean`, one row per item, `split`-tagged.
+    """Every chosen split's frozen items with their `pv_geomean` and whether the head was never
+    counted in the closed pageview window, one row per item, `split`-tagged.
     """
     frames = []
     for split in chosen:
         freq = pd.read_csv(freq_table_path(split))
         freq = freq[freq.item_id.isin(frozen_ids(split))].copy()
         freq["pv_geomean"] = geomean_freq(freq)
+        col = head_column(freq)
+        freq["zero_head"] = freq[col] == 0 if col is not None else False
         freq["split"] = split
-        frames.append(freq[["item_id", "split", "pv_geomean"]])
+        frames.append(freq[["item_id", "split", "pv_geomean", "zero_head"]])
     return pd.concat(frames, ignore_index=True)
 
 
-def bucket_edges(log_pv: pd.Series, n: int, lo_pct: float, hi_pct: float) -> np.ndarray:
-    """`n+1` edges splitting the [lo_pct, hi_pct] percentile range of `log_pv` uniformly in log
-    space — step (1) and (2) of the method.
+def decade_strata(pooled_by_hop: dict[int, pd.DataFrame]) -> list[str]:
+    """The fixed, corpus-wide bucket set: `zero` plus every whole `pv_geomean` decade actually
+    observed across every hop (`d2` = 10^2..10^3 views), lowest to highest — steps (1) and (2) of
+    the method, done once so every hop reads the same absolute popularity scale.
     """
-    lo, hi = np.percentile(log_pv, [lo_pct, hi_pct])
-    return np.linspace(lo, hi, n + 1)
+    nonzero = pd.concat([df.loc[~df.zero_head, "pv_geomean"] for df in pooled_by_hop.values()])
+    logs = np.log10(nonzero.clip(lower=1.0))
+    lo, hi = int(np.floor(logs.min())), int(np.floor(logs.max()))
+    return [ZERO] + [f"d{d}" for d in range(lo, hi + 1)]
+
+
+def assign_stratum(pool: pd.DataFrame) -> pd.DataFrame:
+    """Tag every item with its fixed decade bucket, `zero` overriding a head never counted."""
+    out = pool.copy()
+    out["bucket"] = "d" + np.floor(np.log10(out.pv_geomean.clip(lower=1.0))).astype(int).astype(
+        str
+    )
+    out.loc[out.zero_head, "bucket"] = ZERO
+    return out
 
 
 def draw_bucket(
-    bucket_df: pd.DataFrame, budget: int, seed: int, hops: int, bucket: int
+    bucket_df: pd.DataFrame, budget: int, seed: int, hops: int, bucket: str
 ) -> pd.DataFrame:
     """Step (4): split `budget` as evenly as possible over the splits present in this bucket, and
     draw that many item_ids uniformly at random from each, seeded off (hop, bucket).
@@ -100,10 +117,10 @@ def _clear_design(design_dir: Path) -> None:
 
 
 def build(
-    seed: int, items_per_hop: int, n_buckets: int, lo_pct: float, hi_pct: float,
-    splits_per_hop: int, min_items: int, root: Path | str, *, force: bool = False,
+    seed: int, items_per_hop: int, splits_per_hop: int, min_items: int, root: Path | str,
+    *, force: bool = False,
 ) -> Path:
-    """Freeze a percentile-bucketed design and its portable bundle under `root`."""
+    """Freeze a decade-bucketed design and its portable bundle under `root`."""
     path = manifest_path(seed, root)
     design_dir = path.parent
     if path.exists():
@@ -113,22 +130,17 @@ def build(
 
     counts, skipped = eligible_counts()
     plans = select_splits(counts, seed, splits_per_hop, min_items)
-    budget = items_per_hop // n_buckets
+    pooled_by_hop = {p.hops: pooled_geomean(p.chosen) for p in plans if p.chosen}
+    strata = decade_strata(pooled_by_hop)
+    budget = items_per_hop // len(strata)
     frames, designs = [], []
     hop_meta: dict[str, dict] = {}
     for plan in plans:
         if not plan.chosen:
             continue
-        pool = pooled_geomean(plan.chosen)
-        pool["log_pv"] = np.log10(pool.pv_geomean.clip(lower=1.0))
-        edges = bucket_edges(pool.log_pv, n_buckets, lo_pct, hi_pct)
-        trimmed = pool[(pool.log_pv >= edges[0]) & (pool.log_pv <= edges[-1])].copy()
-        trimmed["bucket"] = np.clip(
-            np.digitize(trimmed.log_pv, edges[1:-1], right=True), 0, n_buckets - 1
-        )
+        pool = assign_stratum(pooled_by_hop[plan.hops])
         drawn_hop = [
-            draw_bucket(trimmed[trimmed.bucket == b], budget, seed, plan.hops, b)
-            for b in range(n_buckets)
+            draw_bucket(pool[pool.bucket == s], budget, seed, plan.hops, s) for s in strata
         ]
         drawn = pd.concat(drawn_hop, ignore_index=True)
         drawn["hops"] = plan.hops
@@ -139,8 +151,7 @@ def build(
         hop_meta[str(plan.hops)] = {
             "eligible": len(plan.eligible), "chosen": len(plan.chosen), "census": plan.census,
             "pi_split": plan.pi_split, "items": len(drawn),
-            "edges": edges.tolist(),
-            "per_bucket": {int(b): int((drawn.bucket == b).sum()) for b in range(n_buckets)},
+            "per_bucket": {s: int((drawn.bucket == s).sum()) for s in strata},
         }
 
     manifest = SweepManifest(
@@ -157,34 +168,34 @@ def build(
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "code": _git_state(),
         "params": {
-            "seed": seed, "items_per_hop": items_per_hop, "n_buckets": n_buckets,
-            "lo_pct": lo_pct, "hi_pct": hi_pct, "budget_per_bucket": budget,
+            "seed": seed, "items_per_hop": items_per_hop, "n_buckets": len(strata),
+            "budget_per_bucket": budget,
             "splits_per_hop": splits_per_hop, "min_items": min_items,
         },
-        "axis": "pv_geomean over each pool's frozen freq_table.csv, trimmed to "
-                f"[{lo_pct}, {hi_pct}] percentile then split into {n_buckets} uniform log-space "
-                "buckets",
+        "axis": "pv_geomean over each pool's frozen freq_table.csv, split into fixed powers-of-"
+                f"ten buckets ({', '.join(strata)}) spanning the corpus's own observed range",
         "hops": hop_meta,
         "skipped_pools": skipped,
     }
     (design_dir / "design.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     if RUNBOOK.exists():
         shutil.copyfile(RUNBOOK, design_dir / "RUNBOOK.md")
-    _print_design(items, hop_meta, skipped, design_dir, n_buckets)
+    _print_design(items, hop_meta, skipped, design_dir, strata)
     return design_dir
 
 
 def _print_design(
-    items: pd.DataFrame, hop_meta: dict, skipped: list[str], design_dir: Path, n_buckets: int
+    items: pd.DataFrame, hop_meta: dict, skipped: list[str], design_dir: Path, strata: list[str]
 ) -> None:
     for hops, h in sorted(hop_meta.items(), key=lambda kv: int(kv[0])):
         tag = "census" if h["census"] else f"drawn, pi_split={h['pi_split']:.2f}"
-        buckets = " ".join(f"b{b}={h['per_bucket'][b]}" for b in range(n_buckets))
+        buckets = " ".join(f"{s}={h['per_bucket'][s]}" for s in strata)
         print(f"  {hops:>2}-hop: {h['chosen']}/{h['eligible']} splits ({tag}), "
               f"{h['items']} items [{buckets}]")
     if skipped:
         print(f"\nskipped {len(skipped)} pools with no freq table or a disagreeing hop dir")
-    print(f"\n{len(items)} items over {items.split.nunique()} splits -> {design_dir}")
+    print(f"\n{len(items)} items over {items.split.nunique()} splits, "
+          f"{len(strata)} buckets ({', '.join(strata)}) -> {design_dir}")
 
 
 def report(design_dir: Path, model: str, efforts: list[str], condition: str) -> None:
@@ -214,8 +225,8 @@ def report(design_dir: Path, model: str, efforts: list[str], condition: str) -> 
         print(s.drop(columns="effort").round(3).to_string(index=False))
         c = pd.DataFrame([r for r in cells if r["effort"] == effort])
         grid = c.pivot(index="hops", columns="bucket", values="balanced")
-        print("\nsplit-balanced accuracy per popularity bucket (0=rarest):")
-        print(grid.round(3).to_string())
+        print("\nsplit-balanced accuracy per popularity bucket (10^N-10^(N+1) views):")
+        print(grid[sorted(grid.columns, key=lambda x: (x != ZERO, x))].round(3).to_string())
     if not summary:
         return
     out = design_dir / "reports"
@@ -233,9 +244,6 @@ def main() -> None:
     d = sub.add_parser("design", help="freeze a design and its bundle (home cluster only)")
     d.add_argument("--seed", type=int, default=0)
     d.add_argument("--items-per-hop", type=int, default=DEFAULT_ITEMS_PER_HOP)
-    d.add_argument("--n-buckets", type=int, default=DEFAULT_N_BUCKETS)
-    d.add_argument("--lo-pct", type=float, default=DEFAULT_LO_PCT)
-    d.add_argument("--hi-pct", type=float, default=DEFAULT_HI_PCT)
     d.add_argument("--splits-per-hop", type=int, default=DEFAULT_SPLITS_PER_HOP)
     d.add_argument("--min-items", type=int, default=DEFAULT_MIN_ITEMS)
     d.add_argument("--root", default=DEFAULT_ROOT)
@@ -254,8 +262,8 @@ def main() -> None:
     args = ap.parse_args()
     if args.cmd == "design":
         build(
-            args.seed, args.items_per_hop, args.n_buckets, args.lo_pct, args.hi_pct,
-            args.splits_per_hop, args.min_items, args.root, force=args.force,
+            args.seed, args.items_per_hop, args.splits_per_hop, args.min_items, args.root,
+            force=args.force,
         )
     elif args.cmd == "check":
         raise SystemExit(0 if check(Path(args.design_dir), args.per_task) else 1)
