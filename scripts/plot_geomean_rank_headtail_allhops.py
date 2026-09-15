@@ -60,9 +60,11 @@ def draw_panel(ax, values: np.ndarray, title: str) -> None:
     v, k = head_tail(trimmed, 0.5)
     rank = np.arange(1, len(v) + 1)
     frac = k / len(v) if len(v) else 0.0
-    ax.fill_between(rank[:k], v[:k], color=COL_HEAD, alpha=0.55, linewidth=0)
-    ax.fill_between(rank[k - 1:], v[k - 1:], color=COL_TAIL, alpha=0.55, linewidth=0)
-    ax.plot(rank, v, color="black", linewidth=0.8)
+    # Rasterize dense data together; keep axes, labels, and annotations as vectors.
+    ax.set_rasterization_zorder(2)
+    ax.fill_between(rank[:k], v[:k], color=COL_HEAD, alpha=0.55, linewidth=0, zorder=1)
+    ax.fill_between(rank[k - 1:], v[k - 1:], color=COL_TAIL, alpha=0.55, linewidth=0, zorder=1)
+    ax.plot(rank, v, color="black", linewidth=0.8, zorder=1.5)
     ax.set_box_aspect(1 / GOLDEN)
     ax.margins(0)
     ax.set_ylim(bottom=0)
@@ -121,7 +123,7 @@ def main():
     print("wrote", out)
     pdf_out = out.with_suffix(".pdf")
     with matplotlib.rc_context({"pdf.fonttype": 42}):
-        fig.savefig(pdf_out, bbox_inches="tight", pad_inches=0.02)
+        fig.savefig(pdf_out, dpi=300, bbox_inches="tight", pad_inches=0.02)
     print("wrote", pdf_out)
     for title, values in panels:
         trimmed = trim_to_p2_p98(values)
