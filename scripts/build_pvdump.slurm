@@ -7,8 +7,8 @@
 #SBATCH --cpus-per-task=16
 #SBATCH --time=24:00:00
 #SBATCH --job-name=comptail-pvdump
-#SBATCH --output=/home/mbrownr1/comptail/scripts/outputs/slurm-%j.out
-#SBATCH --error=/home/mbrownr1/comptail/scripts/outputs/slurm-%j.err
+#SBATCH --output=logs/slurm-%j.out
+#SBATCH --error=logs/slurm-%j.err
 #
 # comptail freq stage: rebuild the WHOLE enwiki pageview axis from Wikimedia's
 # monthly dumps, so no title ever needs a REST call again.
@@ -63,7 +63,7 @@
 set -euo pipefail
 trap 'echo "ERROR: command failed at line $LINENO" >&2' ERR
 
-REPO_DIR=/home/mbrownr1/comptail
+REPO_DIR="${SLURM_SUBMIT_DIR:-$PWD}"
 cd "$REPO_DIR"
 
 ROOT="${1:-/archive/mbrownr1/comptail/pvdump}"

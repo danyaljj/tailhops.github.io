@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Well-formedness audit for templated `TwoHopItem` jsonl splits, exiting non-zero on any hard
-error
-so it can gate a build.
-"""
+"""Check a built split's items are well formed, exiting non-zero on any hard error."""
 
 from __future__ import annotations
 
@@ -15,7 +12,6 @@ from collections.abc import Callable
 
 from comptail.config import DATA_DIR
 from comptail.data.chains import CHAIN_SPECS
-from comptail.data.graphs import GRAPH_SPECS
 from comptail.data.templated import SCHEMAS
 
 QID_RE = re.compile(r"^Q\d+$")
@@ -38,13 +34,6 @@ HARD_ERRORS = {
     "answer_leaked_into_question",
     # Without its qualifier a head's surface cannot be reproduced, so the item is unverifiable.
     "missing_head_qualifier",
-    # A parallel item whose legs are unreadable cannot be scored against its own edges.
-    "degenerate_graph",
-    "bad_leg_spans",
-    "missing_leg_questions",
-    # Two legs through one entity, or two options the matcher cannot separate, are unscorable.
-    "legs_share_a_node",
-    "option_collision",
 }
 
 
@@ -193,95 +182,8 @@ def check_multihop_item(raw: dict, spec_key: str) -> list[tuple[str, str]]:
     return out
 
 
-def check_graph_item(raw: dict, spec_key: str) -> list[tuple[str, str]]:
-    """Return a list of (check_name, detail) findings for one parsed parallel item."""
-    out: list[tuple[str, str]] = []
-    spec = GRAPH_SPECS.get(spec_key)
-
-    for field in ("item_id", "dataset", "question", "nodes", "leg_spans"):
-        if field not in raw:
-            out.append(("missing_field", field))
-    if any(name == "missing_field" for name, _ in out):
-        return out
-
-    nodes = raw["nodes"] or []
-    spans = [tuple(s) for s in raw["leg_spans"] or ()]
-    if len(spans) < 2:
-        out.append(("degenerate_graph", f"only {len(spans)} legs"))
-        return out
-    # The answer is appended past every leg, so the spans must cover all but that one node.
-    if not spans or spans[0][0] != 0 or spans[-1][1] != len(nodes) - 1:
-        out.append(("bad_leg_spans", f"{spans} over {len(nodes)} nodes"))
-        return out
-
-    measurable = set(raw.get("measurable") or ())
-    for i, ent in enumerate(nodes):
-        name = (ent or {}).get("name") or ""
-        qid = (ent or {}).get("qid") or ""
-        if not name:
-            out.append(("empty_name", f"node{i}"))
-        elif QID_RE.match(name):
-            out.append(("qid_as_name", f"node{i}={name}"))
-        elif qid and name == qid:
-            out.append(("name_equals_qid", f"node{i}={name}"))
-        if qid and not QID_RE.match(qid):
-            out.append(("bad_qid_format", f"node{i}={qid}"))
-        # Only the nodes the pageviews axis measures are required to carry an id and a title.
-        if i in measurable and not qid:
-            out.append(("missing_qid", f"node{i}"))
-        if i in measurable and not (ent or {}).get("wiki_title"):
-            out.append(("missing_wiki_title", f"node{i}"))
-
-    rendered = [raw["question"], *(raw.get("sub_questions") or ()),
-                *(raw.get("leg_questions") or ())]
-    for val in rendered:
-        if val and QID_TOKEN_RE.search(val):
-            out.append(("qid_in_text", f"{val!r}"))
-
-    # Two legs through one entity make the question answerable in fewer hops than it claims.
-    seen: set[str] = set()
-    for j, (start, stop) in enumerate(spans):
-        qids = {q for n in nodes[start:stop] if (q := (n or {}).get("qid"))}
-        if qids & seen:
-            out.append(("legs_share_a_node", f"leg{j}"))
-        seen |= qids
-
-    heads = [nodes[start] for start, _ in spans]
-    expected = f"{raw['dataset']}-" + "+".join((h or {}).get("qid") or "" for h in heads)
-    if raw["item_id"] != expected:
-        out.append(("item_id_mismatch", f"{raw['item_id']} != {expected}"))
-
-    subs = raw.get("sub_questions") or []
-    n_edges = sum(stop - start - 1 for start, stop in spans) + 1
-    if len(subs) != n_edges or not all(subs):
-        out.append(("missing_subquestions", f"{len(subs)} for {n_edges} edges"))
-    legs = raw.get("leg_questions") or []
-    if len(legs) != len(spans) or not all(legs):
-        out.append(("missing_leg_questions", f"{len(legs)} for {len(spans)} legs"))
-
-    clean_names = not any(n in ("qid_as_name", "empty_name") for n, _ in out)
-    if spec is not None and clean_names and len(subs) == n_edges:
-        names = [(h or {}).get("name") or "" for h in heads]
-        values = [(nodes[stop - 1] or {}).get("name") or "" for _, stop in spans]
-        if raw["question"] != spec.question(names, values):
-            out.append(("template_mismatch", "question"))
-        # The combination is the last edge, so its control is the last sub-question.
-        if subs[-1] != spec.combine_question(names, values):
-            out.append(("template_mismatch", "sub_questions[combine]"))
-        # An option the containment matcher cannot separate makes the item unscorable.
-        if len({n.lower() for n in names}) != len(names):
-            out.append(("option_collision", " / ".join(names)))
-        # Only the heads may be named; any other node in the question gives a leg away.
-        for start, stop in spans:
-            for node in nodes[start + 1 : stop]:
-                if node["name"] and node["name"] not in names and node["name"] in raw["question"]:
-                    out.append(("bridge_leaked_into_question", node["name"]))
-
-    return out
-
-
 def schema_key_for(path: str, rows: list[dict]) -> str:
-    known = {**SCHEMAS, **CHAIN_SPECS, **GRAPH_SPECS}
+    known = {**SCHEMAS, **CHAIN_SPECS}
     if rows and rows[0].get("dataset") in known:
         return rows[0]["dataset"]
     for key in known:
@@ -310,16 +212,10 @@ def validate_file(path: str, show: int) -> tuple[bool, list[str]]:
                 findings["parse_error"].append(f"line {lineno}: {exc}")
 
     schema_key = schema_key_for(path, rows)
-    # Every file is self-describing: a parallel one carries `leg_spans`, an N-hop one `nodes`, and
-    # a 2-hop one head/bridge/answer.
+    # Every file is self-describing: an N-hop one carries `nodes`, a 2-hop one head/bridge/answer.
     first = rows[0] if rows else {}
     check: Callable[[dict, str], list[tuple[str, str]]]
-    if "leg_spans" in first:
-        check = check_graph_item
-    elif "nodes" in first:
-        check = check_multihop_item
-    else:
-        check = check_item
+    check = check_multihop_item if "nodes" in first else check_item
     bad_ids: set[str] = set()
     for raw in rows:
         iid = raw.get("item_id", "<no-id>")

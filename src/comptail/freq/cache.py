@@ -1,6 +1,4 @@
-"""On-disk SQLite cache for count/popularity API responses, so reruns are free and stay under rate
-limits.
-"""
+"""On-disk SQLite cache of pageview counts, so a rerun never asks for a count twice."""
 
 from __future__ import annotations
 

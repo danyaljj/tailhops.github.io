@@ -2,12 +2,11 @@
 covered by a network-marked smoke test.
 """
 
+from comptail.data.sparql import qid_from_uri, split_aliases
 from comptail.data.templated import (
     BIRTHPLACE_SCHEMA,
     SCHEMAS,
     ChainSchema,
-    _aliases_from_altlabel,
-    _qid_from_uri,
     binding_to_item,
     items_from_bindings,
 )
@@ -38,20 +37,20 @@ def _binding():
     }
 
 
-def test_qid_from_uri():
-    assert _qid_from_uri("http://www.wikidata.org/entity/Q42") == "Q42"
-    assert _qid_from_uri("http://www.wikidata.org/entity/P50") is None
-    assert _qid_from_uri("https://en.wikipedia.org/wiki/Foo") is None
+def testqid_from_uri():
+    assert qid_from_uri("http://www.wikidata.org/entity/Q42") == "Q42"
+    assert qid_from_uri("http://www.wikidata.org/entity/P50") is None
+    assert qid_from_uri("https://en.wikipedia.org/wiki/Foo") is None
 
 
 def test_aliases_split_and_drop_canonical():
-    got = _aliases_from_altlabel(
+    got = split_aliases(
         "The Origin of Species, Origin of Species", "On the Origin of Species"
     )
     assert got == ("The Origin of Species", "Origin of Species")
     # canonical is dropped even if it appears in the altLabel list
-    assert _aliases_from_altlabel("Darwin, Charles Darwin", "Charles Darwin") == ("Darwin",)
-    assert _aliases_from_altlabel(None, "x") == ()
+    assert split_aliases("Darwin, Charles Darwin", "Charles Darwin") == ("Darwin",)
+    assert split_aliases(None, "x") == ()
 
 
 def test_binding_maps_to_full_item():
@@ -148,58 +147,3 @@ def test_birthplace_schema_registered():
 
 
 # --- the streamed row count a progress bar reads -----------------------------
-class _FakeResponse:
-    """A response that hands its body over in fixed-size pieces, the way requests streams one."""
-
-    status_code = 200
-
-    def __init__(self, body: bytes, size: int):
-        self._body, self._size = body, size
-
-    def iter_content(self, chunk_size: int = 0):
-        for i in range(0, len(self._body), self._size):
-            yield self._body[i : i + self._size]
-
-    def raise_for_status(self):
-        return None
-
-
-def _results(n):
-    """A QLever result body, header included, since the header names `n0` too."""
-    rows = ",".join(
-        f'{{"n0": {{"type": "uri", "value": "http://www.wikidata.org/entity/Q{i}"}},'
-        f' "n1": {{"type": "literal", "value": "x"}}}}' for i in range(n)
-    )
-    return f'{{"head": {{"vars": ["n0", "n1"]}}, "results": {{"bindings": [{rows}]}}}}'.encode()
-
-
-def test_streamed_row_count_is_exact_at_every_chunk_size():
-    """The count must not depend on where the socket happens to split the body."""
-    from comptail.data.templated import _count_rows
-
-    body = _results(37)
-    for size in (1, 7, 64, 4096):
-        seen = []
-        text = _count_rows(_FakeResponse(body, size), "n0", seen.append)
-        assert text.encode() == body
-        assert seen[-1] == 37
-        # A count that goes backwards would walk the bar backwards with it.
-        assert seen == sorted(seen)
-
-
-def test_streamed_run_sparql_returns_the_same_bindings(monkeypatch):
-    """Counting rows is a bar, not a different query, so the rows it returns are unchanged."""
-    from comptail.data import templated
-
-    body = _results(5)
-
-    class _Session:
-        def get(self, url, params=None, headers=None, timeout=None, stream=False):
-            assert stream is True
-            return _FakeResponse(body, 16)
-
-    seen = []
-    rows = templated.run_sparql("SELECT ?n0 ?n1 WHERE {}", session=_Session(),
-                                on_rows=seen.append, row_key="n0")
-    assert len(rows) == 5
-    assert seen[-1] == 5

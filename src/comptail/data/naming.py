@@ -55,14 +55,6 @@ def check_node_names(key: str, node_names: Sequence[str]) -> None:
             )
 
 
-def check_graph_tag(key: str, tag: str) -> None:
-    """Raise unless a combinator's slug token is one unreserved lowercase token, like a node's."""
-    if not _NODE_TOKEN.match(tag):
-        raise ValueError(f"{key}: combinator tag {tag!r} must be one lowercase token")
-    if tag in RESERVED_TOKENS:
-        raise ValueError(f"{key}: combinator tag {tag!r} is a reserved variant suffix")
-
-
 def variant_of(split: str) -> str | None:
     """The subset a split is, e.g. `stratified`, or None when it is the whole pool."""
     for suffix in VARIANT_SUFFIXES:
@@ -82,18 +74,10 @@ def base_split(split: str) -> str:
 def _pool_hops() -> dict[str, int]:
     """Every registered pool's hop count, imported late so `config` and the specs can use this."""
     from comptail.data.chains import CHAIN_SPECS
-    from comptail.data.graphs import GRAPH_SPECS
     from comptail.data.templated import SCHEMAS
 
     hops = {key: spec.n_hops for key, spec in CHAIN_SPECS.items()}
-    hops.update({key: 2 for key in SCHEMAS})
-    # A parallel pool's slug states its combinator, not its shape, so its edge count comes from
-    # its legs plus the one edge the combination is — see "Conventions & gotchas".
-    hops.update({
-        key: sum(hops[leg.pool] for leg in spec.legs) + 1
-        for key, spec in GRAPH_SPECS.items()
-    })
-    return hops
+    return {**{key: 2 for key in SCHEMAS}, **hops}
 
 
 def n_hops(split: str) -> int:

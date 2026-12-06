@@ -1,3 +1,1 @@
-"""Agentic retrieval condition: a search tool the model calls mid-reasoning under the effort
-ladder's enforced thinking budget.
-"""
+"""The open-book condition: the model may call a web search tool while it reasons."""

@@ -190,15 +190,3 @@ def test_a_chain_with_a_collapsed_answer_axis_never_pays_for_the_group_by(monkey
     assert m.partial is True and m.pool == 500_000 and m.answers == 2
 
 
-def test_the_typical_cost_of_a_measure_is_folded_by_chain_length():
-    """A measure job's length is set by its depth, so the corpus is medianed per chain length."""
-    rows = [_m("P1>P2", seconds=10.0), _m("P1>P3", seconds=20.0), _m("P1>P4", seconds=30.0),
-            _m("P1>P2>P3", seconds=500.0)]
-    assert measure.seconds_by_hops(rows) == {2: (20.0, 3), 3: (500.0, 1)}
-
-
-def test_a_partial_or_errored_row_never_times_the_job_the_webapp_runs():
-    """Both ran fewer than the four structural queries, so neither is evidence about a full one."""
-    rows = [_m("P1>P2", seconds=10.0), _m("P1>P3", seconds=0.2, partial=True),
-            _m("P1>P4", seconds=0.1, error="HTTPError: 502"), _m("P1>P5", seconds=0.0)]
-    assert measure.seconds_by_hops(rows) == {2: (10.0, 1)}

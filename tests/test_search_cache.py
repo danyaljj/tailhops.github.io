@@ -192,3 +192,80 @@ def test_provider_factory_selects_by_name():
     assert isinstance(load_provider(), DDGSProvider)
     with pytest.raises(ValueError, match="unknown provider"):
         load_provider("bing")
+
+
+def test_cache_survives_concurrent_threads(tmp_path):
+    import threading
+
+    cache = SearchCache(tmp_path / "s.sqlite")
+    errors: list[Exception] = []
+
+    def work(n: int) -> None:
+        try:
+            for i in range(50):
+                cache.put(f"k{n}-{i}", [i])
+                assert cache.get(f"k{n}-{i}") == [i]
+        except Exception as exc:  # noqa: BLE001 — the test reports any failure below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+
+
+def test_purge_removes_only_that_engine_from_that_moment(cache):
+    old = SearchCache.make_key("ddgs", "us-en|a", 5, "old")
+    new = SearchCache.make_key("ddgs", "us-en|a", 5, "new")
+    other = SearchCache.make_key("ddgs", "us-en|b", 5, "new")
+    cache.put(old, [])
+    time.sleep(0.01)
+    since = time.time()
+    time.sleep(0.01)
+    cache.put(new, [])
+    cache.put(other, [])
+    assert cache.purge_since("ddgs", "us-en|a", since) == 1
+    assert cache.get(old) == [] and cache.get(new) is None and cache.get(other) == []
+
+
+class _Hit:
+    def __init__(self, href):
+        self.title, self.body, self.href = "t", "b", href
+
+
+class _Engine:
+    name, provider, priority = "yahoo", "bing", 1
+
+    def search(self, *args, **kwargs):
+        return [_Hit("http://a")]
+
+
+class _TracedFake(_FakeDDGS):
+    def _get_engines(self, category, backend):
+        return [_Engine()]
+
+    def text(self, query, **kwargs):
+        for engine in self._get_engines("text", kwargs["backend"]):
+            engine.search(query)
+        return super().text(query, **kwargs)
+
+
+class _Recorder:
+    def __init__(self):
+        self.seen = []
+
+    def observe(self, query, results, engines):
+        self.seen.append((query, results, engines))
+
+
+def test_a_live_search_reports_each_engine_and_a_cached_one_reports_nothing(cache, monkeypatch):
+    provider = DDGSProvider(cache=cache, min_interval_s=0.0)
+    monkeypatch.setattr(provider, "_ddgs_cls", lambda **kw: _TracedFake())
+    provider.health = _Recorder()
+    first = provider.search("charles harpur")
+    assert first[0].engine == "yahoo"
+    assert provider.search("charles harpur") == first
+    assert len(provider.health.seen) == 1
+    assert list(provider.health.seen[0][2]) == ["yahoo"]

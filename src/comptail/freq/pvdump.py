@@ -44,8 +44,8 @@ DUMP_DIR = CACHE_DIR / "pvdump"
 # A real month of enwiki is hundreds of MB, so anything this small means the filter matched
 # nothing.
 MIN_PART_BYTES = 1_000_000
-# Row layout is `wiki_code title page_id access count daily`, so a title never contains a space.
-# A null page_id is NOT a validity flag — every mobile-app row has one — so it must not be filtered.
+# Rows are `wiki_code title page_id access count daily`, so a title never holds a space, and a
+# null page_id is kept because every mobile-app row has one.
 _FILTER_AWK = (
     'NF >= 5 && $1 == wiki { n[$2] += $5 }'
     ' END { for (t in n) print t "\\t" n[t] }'

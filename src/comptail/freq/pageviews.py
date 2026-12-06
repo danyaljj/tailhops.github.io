@@ -1,7 +1,4 @@
-"""Cache-first Wikimedia REST pageviews client — the popularity instrument, keyed on exact enwiki
-page
-title.
-"""
+"""The pageview client, reading the local cache first and keyed on an exact enwiki page title."""
 
 from __future__ import annotations
 
@@ -189,7 +186,7 @@ class PageviewsClient:
                 backoff = min(backoff * 2, 30.0)
                 continue
             if resp.status_code == 404:
-                # No datapoints in the window == zero traffic. Cache it as 0.
+                # No datapoints in the window means no traffic, which is cached as a zero.
                 return 0
             if resp.status_code not in _RETRY_STATUSES:
                 resp.raise_for_status()
@@ -209,12 +206,8 @@ class PageviewsClient:
 
 
 class ZeroOnMiss(PageviewsClient):
-    """The cache-only client with a title it has never seen read as a zero rather than an error.
-
-    The dump is complete over its window, so a title absent from it had no traffic in that window
-    — which CLAUDE.md already treats as a real reading ("a zero means not yet measured") rather
-    than a gap. It stays opt-in and counted, because a zero the caller did not ask for would be an
-    axis quietly built on missing data.
+    """The cache-only client with an unseen title read as zero views, since the dump is complete
+    over its window (opt-in and counted, so no axis is quietly built on missing data).
     """
 
     def __init__(self, *args: object, **kwargs: object) -> None:

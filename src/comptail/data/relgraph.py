@@ -19,15 +19,7 @@ import requests
 
 from comptail.config import DATA_DIR, WDQS_ENUM_TIMEOUT_S, WDQS_ENUM_URL
 from comptail.data.chains import ChainSpec
-from comptail.data.templated import _val, run_sparql
-
-# The enumeration endpoint needs the wikibase vocabulary, which `templated._PREFIXES` omits.
-PREFIXES = """PREFIX wd: <http://www.wikidata.org/entity/>
-PREFIX wdt: <http://www.wikidata.org/prop/direct/>
-PREFIX wikibase: <http://wikiba.se/ontology#>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX schema: <http://schema.org/>
-"""
+from comptail.data.sparql import ENWIKI, PREFIXES, run_sparql, value_of
 
 RELGRAPH_DIR = DATA_DIR / "relgraph"
 PROPERTIES_CSV = RELGRAPH_DIR / "properties.csv"
@@ -35,8 +27,6 @@ SIGNATURES_CSV = RELGRAPH_DIR / "signatures.csv"
 CLASSES_CSV = RELGRAPH_DIR / "classes.csv"
 INVERSE_CSV = RELGRAPH_DIR / "inverse.csv"
 SKELETONS_CSV = RELGRAPH_DIR / "skeletons.csv"
-
-_ENWIKI = "https://en.wikipedia.org/"
 
 # A hop traverses an entity; only the terminal may land on a literal, per `ChainSpec`.
 ENTITY_DT = "WikibaseItem"
@@ -139,17 +129,17 @@ def fetch_properties(session: requests.Session | None = None) -> dict[str, Prope
         '  OPTIONAL { ?p rdfs:label ?l . FILTER(LANG(?l) = "en") }\n'
         "} GROUP BY ?p ?dt", session
     ):
-        pid = _qid(_val(r, "p") or "")
-        props[pid] = Property(pid=pid, label=_val(r, "lab") or pid,
-                              datatype=(_val(r, "dt") or "").rsplit("#", 1)[-1])
+        pid = _qid(value_of(r, "p") or "")
+        props[pid] = Property(pid=pid, label=value_of(r, "lab") or pid,
+                              datatype=(value_of(r, "dt") or "").rsplit("#", 1)[-1])
     # One grouped scan over every truthy triple, which QLever answers in seconds where 13,800
     # per-property counts would take an hour.
     for r in _ask("SELECT ?p (COUNT(*) AS ?n) WHERE {\n"
                   "  ?p ^wikibase:directClaim ?prop . ?s ?p ?o .\n"
                   "} GROUP BY ?p", session):
-        pid = _qid(_val(r, "p") or "")
+        pid = _qid(value_of(r, "p") or "")
         if pid in props:
-            props[pid] = _with(props[pid], n_rows=int(_val(r, "n") or 0))
+            props[pid] = _with(props[pid], n_rows=int(value_of(r, "n") or 0))
     return props
 
 
@@ -162,7 +152,7 @@ def fetch_single_valued(
         f"  {{ SELECT ?s (COUNT(DISTINCT ?o) AS ?k) WHERE {{ ?s wdt:{pid} ?o }} GROUP BY ?s }}\n"
         "}", session, timeout, PROPERTY_RETRIES)
     row = rows[0] if rows else {}
-    return int(_val(row, "subj") or 0), int(_val(row, "single") or 0)
+    return int(value_of(row, "subj") or 0), int(value_of(row, "single") or 0)
 
 
 def fetch_distinct_objects(
@@ -171,7 +161,7 @@ def fetch_distinct_objects(
     """How many distinct values a relation takes, which is the axis a hop can be stratified on."""
     rows = _ask(f"SELECT (COUNT(DISTINCT ?o) AS ?n) WHERE {{ ?s wdt:{pid} ?o }}",
                 session, timeout, PROPERTY_RETRIES)
-    return int(_val(rows[0], "n") or 0) if rows else 0
+    return int(value_of(rows[0], "n") or 0) if rows else 0
 
 
 def fetch_sitelinked(
@@ -182,9 +172,9 @@ def fetch_sitelinked(
     for var in ("?s", "?o"):
         rows = _ask(
             f"SELECT (COUNT(*) AS ?n) WHERE {{\n  ?s wdt:{pid} ?o .\n"
-            f"  ?art schema:about {var} ; schema:isPartOf <{_ENWIKI}> .\n}}", session, timeout,
+            f"  ?art schema:about {var} ; schema:isPartOf <{ENWIKI}> .\n}}", session, timeout,
             PROPERTY_RETRIES)
-        counts.append(int(_val(rows[0], "n") or 0) if rows else 0)
+        counts.append(int(value_of(rows[0], "n") or 0) if rows else 0)
     return counts[0], counts[1]
 
 
@@ -197,13 +187,13 @@ def fetch_signature(
         f"SELECT ?c (COUNT(*) AS ?n) WHERE {{\n  ?s wdt:{pid} ?o . {var} wdt:P31 ?c .\n"
         f"}} GROUP BY ?c ORDER BY DESC(?n) LIMIT {SIGNATURE_TOP_K}", session, timeout,
         PROPERTY_RETRIES)
-    return {_qid(_val(r, "c") or ""): int(_val(r, "n") or 0) for r in rows}
+    return {_qid(value_of(r, "c") or ""): int(value_of(r, "n") or 0) for r in rows}
 
 
 def fetch_class_sizes(session: requests.Session | None = None) -> dict[str, int]:
     """How many entities instantiate each class, the denominator of every composability estimate."""
     rows = _ask("SELECT ?c (COUNT(*) AS ?n) WHERE { ?s wdt:P31 ?c } GROUP BY ?c", session)
-    return {_qid(_val(r, "c") or ""): int(_val(r, "n") or 0) for r in rows}
+    return {_qid(value_of(r, "c") or ""): int(value_of(r, "n") or 0) for r in rows}
 
 
 def fetch_class_labels(
@@ -217,7 +207,7 @@ def fetch_class_labels(
             continue
         for r in _ask(f"SELECT ?c ?l WHERE {{ VALUES ?c {{ {values} }}\n"
                       '  ?c rdfs:label ?l . FILTER(LANG(?l) = "en") }', session):
-            out[_qid(_val(r, "c") or "")] = _val(r, "l") or ""
+            out[_qid(value_of(r, "c") or "")] = value_of(r, "l") or ""
     return out
 
 
@@ -225,7 +215,7 @@ def fetch_inverse_pairs(session: requests.Session | None = None) -> set[tuple[st
     """Property pairs Wikidata declares inverse, which compose back to the head rather than on."""
     out: set[tuple[str, str]] = set()
     for r in _ask("SELECT ?a ?b WHERE { ?a wdt:P1696 ?b }", session):
-        a, b = _qid(_val(r, "a") or ""), _qid(_val(r, "b") or "")
+        a, b = _qid(value_of(r, "a") or ""), _qid(value_of(r, "b") or "")
         out |= {(a, b), (b, a)}
     return out
 
@@ -292,6 +282,7 @@ MAX_LADDER_REPEATS = 3
 UNASKABLE: dict[str, str] = {
     # Wikimedia's own content plumbing — categories, lists, templates, portals, and the
     # reference-work links that read the same way.
+    "P6104": "wikipedia_internal",  # maintained by WikiProject
     "P971": "wikipedia_internal",  # category combines topics
     "P1343": "wikipedia_internal",  # described by source
     "P5008": "wikipedia_internal",  # on focus list of Wikimedia project
@@ -419,7 +410,7 @@ def unaskable(pids: Sequence[str]) -> str:
 
 
 # The label patterns that FIND an unaskable relation, tried in order, so the table above is grown
-# by a sweep rather than by remembering — `python -m comptail.data.reject --sweep` runs them.
+# by a sweep (`sweep_unaskable`) rather than by remembering.
 UNASKABLE_LABEL_RULES: tuple[tuple[str, str], ...] = (
     (r"\bof topic\b|topic'?s main\b|combines topics\b|has topic\b|main topic\b",
      "wikipedia_internal"),
@@ -469,10 +460,8 @@ def label_unaskable(pid: str, label: str) -> str:
 
 
 def sweep_unaskable(props: Iterable[Property]) -> dict[str, tuple[str, Property]]:
-    """Every property the label rules rule unaskable that `UNASKABLE` does not already carry.
-
-    Only the datatypes a hop can traverse, since an identifier is already unusable by datatype and
-    listing it would bury the relations the table is actually missing.
+    """Every hop-able property the label rules call unaskable that `UNASKABLE` does not yet carry
+    (identifiers are left out, being unusable by datatype already).
     """
     hoppable = (p for p in props if p.entity_valued or p.datatype in LITERAL_DTS)
     found = ((p, label_unaskable(p.pid, p.label)) for p in hoppable)
@@ -482,37 +471,6 @@ def sweep_unaskable(props: Iterable[Property]) -> dict[str, tuple[str, Property]
 def askable(props: Iterable[Property]) -> list[Property]:
     """Only the properties a question can be asked about, which is what every reader wants."""
     return [p for p in props if not unaskable_pid(p.pid)]
-
-
-# Askable but a bad DEFAULT walk step — still measured and buildable, just not offered unprompted.
-DISCOURAGED: dict[str, str] = {
-    # Nests near-identically at every depth (village > municipality > province > country), so it
-    # dominates any unfiltered ranking with redundant administrative-containment chains.
-    "P131": "administrative_nesting",
-}
-
-
-def discouraged_pid(pid: str) -> str:
-    """Why a property is hidden from unprompted suggestions despite being askable, empty when
-    it isn't discouraged.
-    """
-    return f"discouraged:{pid}:{DISCOURAGED[pid]}" if pid in DISCOURAGED else ""
-
-
-def suggestable(props: Iterable[Property]) -> list[Property]:
-    """Askable properties minus the ones only worth surfacing when a reader searches for them."""
-    return [p for p in askable(props) if not discouraged_pid(p.pid)]
-
-
-# The reject reasons a build cannot survive at all, as against the priors below them, which state
-# what the property table EXPECTS and which a measurement is entitled to overrule — see "The
-# webapp" in CLAUDE.md.
-FATAL_REJECTS: frozenset[str] = frozenset({"nonentity_middle"})
-
-
-def fatal_reject(reason: str) -> bool:
-    """Whether a reject makes the chain unenumerable rather than merely unpromising."""
-    return reason in FATAL_REJECTS
 
 
 def reject_hop(a: Property, b: Property, inverse: set[tuple[str, str]], *,
@@ -729,14 +687,11 @@ def build_skeletons(
             )
 
 
-# --- provisional templates ----------------------------------------------------
-# `pid -> (single-hop question, the noun phrase the next hop nests)`, hand-written for the
-# relations the shipped pools already ask about so a promoted skeleton reads the way they do.
-# An `of_phrase` not ending in "of {x}" is a verb/preposition-final relative clause and must use
-# "that {x}", or nesting it inside a deeper chain reads as an unmarked, garbled run-on.
+# `pid -> (single-hop question, the noun phrase the next hop nests)`, written by hand, where a noun
+# phrase not ending in "of {x}" must say "that {x}" or a nested question reads as a run-on.
 PHRASINGS: dict[str, tuple[str, str]] = {
     "P6": ("Who is the head of government of {x}?", "the head of government of {x}"),
-    "P17": ("What country is {x} in?", "the country that {x} is in"),
+    "P17": ("What country is {x} in?", "the country of {x}"),
     "P19": ("Where was {x} born?", "the birthplace of {x}"),
     "P20": ("Where did {x} die?", "the place of death of {x}"),
     "P36": ("What is the capital of {x}?", "the capital of {x}"),
@@ -745,7 +700,7 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P57": ("Who directed {x}?", "the director of {x}"),
     "P58": ("Who wrote the screenplay for {x}?", "the screenwriter of {x}"),
     "P61": ("Who discovered or invented {x}?", "the discoverer of {x}"),
-    "P69": ("Where did {x} study?", "the school that {x} attended"),
+    "P69": ("Where did {x} study?", "the alma mater of {x}"),
     "P84": ("Who was the architect of {x}?", "the architect of {x}"),
     "P86": ("Who composed {x}?", "the composer of {x}"),
     "P98": ("Who edited {x}?", "the editor of {x}"),
@@ -772,14 +727,14 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P190": ("What town is twinned with {x}?", "the twin town of {x}"),
     "P194": ("What is the legislative body of {x}?", "the legislative body of {x}"),
     "P205": ("What country is the drainage basin of {x} in?", "the basin country of {x}"),
-    "P206": ("What body of water is {x} located on?", "the body of water that {x} is on"),
+    "P206": ("What is the body of water beside {x}?", "the body of water beside {x}"),
     "P237": ("What is the coat of arms of {x}?", "the coat of arms of {x}"),
     "P264": ("What record label released {x}?", "the label of {x}"),
     "P276": ("Where is {x} located?", "the location of {x}"),
     "P286": ("Who is the head coach of {x}?", "the head coach of {x}"),
     "P287": ("Who designed {x}?", "the designer of {x}"),
     "P344": ("Who was the cinematographer of {x}?", "the cinematographer of {x}"),
-    "P361": ("What is {x} part of?", "the whole that {x} belongs to"),
+    "P361": ("What is the whole containing {x}?", "the whole containing {x}"),
     "P403": ("What body of water does {x} flow into?", "the mouth of {x}"),
     "P407": ("What language is {x} written in?", "the language of {x}"),
     # A verb-phrase label ("shares border with"), not a noun phrase — the naive fallback frame
@@ -788,7 +743,7 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P47": ("What country does {x} border?", "the country bordering {x}"),
     "P488": ("Who is the chairperson of {x}?", "the chairperson of {x}"),
     "P449": ("What network originally aired {x}?", "the network of {x}"),
-    "P463": ("What is {x} a member of?", "the organization that {x} belongs to"),
+    "P463": ("What organization is joined by {x}?", "the organization joined by {x}"),
     "P495": ("What country is {x} from?", "the country of origin of {x}"),
     "P527": ("What are the parts of {x}?", "a part of {x}"),
     "P551": ("Where does {x} live?", "the residence of {x}"),
@@ -797,21 +752,21 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P577": ("In what year was {x} published?", "the publication year of {x}"),
     "P676": ("Who wrote the lyrics for {x}?", "the lyricist of {x}"),
     "P749": ("What is the parent organization of {x}?", "the parent organization of {x}"),
-    "P800": ("What is {x} best known for?", "the notable work of {x}"),
+    "P800": ("What is the notable work of {x}?", "the notable work of {x}"),
     "P937": ("Where did {x} work?", "the work location of {x}"),
     "P610": ("What is the highest point of {x}?", "the highest point of {x}"),
-    "P1001": ("What jurisdiction does {x} apply to?", "the jurisdiction that {x} applies to"),
+    "P1001": ("What is the jurisdiction of {x}?", "the jurisdiction of {x}"),
     "P1037": ("Who directs {x}?", "the director of {x}"),
-    "P1308": ("Who holds the office of {x}?", "the holder of the office of {x}"),
+    "P1308": ("Who holds the office of {x}?", "the holder of {x}"),
     "P1313": ("What office does the head of government of {x} hold?",
               "the office of the head of government of {x}"),
-    "P1376": ("What is {x} the capital of?", "the place that {x} is the capital of"),
-    "P1441": ("What work does {x} appear in?", "the work that {x} appears in"),
-    "P13602": ("What album or EP is the single {x} taken from?",
-               "the album that the single {x} is taken from"),
-    "P2341": ("Where is {x} indigenous to?", "the region that {x} is indigenous to"),
+    "P1376": ("What is the place whose capital is {x}?", "the place whose capital is {x}"),
+    "P1441": ("What is the work featuring {x}?", "the work featuring {x}"),
+    "P13602": ("What is the album containing the single {x}?",
+               "the album containing the single {x}"),
+    "P2341": ("What is the home region of {x}?", "the home region of {x}"),
     "P2936": ("What language is used in {x}?", "the language used in {x}"),
-    "P1889": ("What is {x} different from?", "the entity that {x} is confused with"),
+    "P1889": ("What is the entity confused with {x}?", "the entity confused with {x}"),
     # Added for the metapath-mined 10-hop specs in chains.py, same hand-written convention.
     "P22": ("Who is the father of {x}?", "the father of {x}"),
     "P25": ("Who is the mother of {x}?", "the mother of {x}"),
@@ -823,27 +778,27 @@ PHRASINGS: dict[str, tuple[str, str]] = {
     "P3342": ("Who is the significant person of {x}?", "the significant person of {x}"),
     "P737": ("Who influenced {x}?", "the influencer of {x}"),
     "P1412": ("What languages does {x} speak, write, or sign?", "the languages of {x}"),
-    "P2550": ("What is {x} a recording or performance of?",
-              "the work that {x} is a recording or performance of"),
-    "P1877": ("Whose work is {x} after?", "the person whose work {x} is after"),
+    "P2550": ("What is the underlying work of {x}?",
+              "the underlying work of {x}"),
+    "P1877": ("Who is the original artist behind {x}?", "the original artist behind {x}"),
     "P27": ("What is the country of citizenship of {x}?", "the country of citizenship of {x}"),
     "P35": ("Who is the head of state of {x}?", "the head of state of {x}"),
-    "P65": ("Where was {x} discovered?", "the site where {x} was discovered"),
+    "P65": ("Where was {x} discovered?", "the discovery site of {x}"),
     "P163": ("What is the flag of {x}?", "the flag of {x}"),
     "P166": ("What award was received by {x}?", "the award received by {x}"),
-    "P179": ("What series is {x} part of?", "the series that {x} is part of"),
-    "P421": ("What time zone is {x} located in?", "the time zone that {x} is located in"),
-    "P708": ("What diocese is {x} part of?", "the diocese that {x} is part of"),
+    "P179": ("What is the series containing {x}?", "the series containing {x}"),
+    "P421": ("What is the time zone of {x}?", "the time zone of {x}"),
+    "P708": ("What is the diocese of {x}?", "the diocese of {x}"),
     "P840": ("Where is {x} set?", "the setting of {x}"),
     "P1018": ("What is the regulatory body of {x}?", "the regulatory body of {x}"),
     "P1038": ("Who is a relative of {x}?", "a relative of {x}"),
-    "P1365": ("What did {x} replace?", "the entity that {x} replaced"),
+    "P1365": ("What is the predecessor of {x}?", "the predecessor of {x}"),
     "P1366": ("What replaced {x}?", "the entity that replaced {x}"),
-    "P1830": ("What does {x} own?", "something owned by {x}"),
+    "P1830": ("What is owned by {x}?", "something owned by {x}"),
     "P1906": ("What office does the head of state of {x} hold?",
               "the office of the head of state of {x}"),
     "P2541": ("What is the operating area of {x}?", "the operating area of {x}"),
-    "P3602": ("What election did {x} run in?", "the election that {x} ran in"),
+    "P3602": ("What is the election contested by {x}?", "the election contested by {x}"),
 }
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")

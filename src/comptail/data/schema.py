@@ -1,4 +1,4 @@
-"""The canonical unit of analysis: a 2-hop item with its head/bridge/answer."""
+"""The item a split holds: a chain of entities with its questions, in two-hop and N-hop forms."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class TwoHopItem:
     bridge: Entity
     answer: Entity
 
-    # Single-hop control. Hop A: head -> bridge. Hop B: bridge -> answer.
+    # The two single-hop questions, head to bridge and bridge to answer.
     sub_q_a: str | None = None
     sub_q_b: str | None = None
 
@@ -97,71 +97,6 @@ class MultiHopItem:
         QID).
         """
         return tuple(n for n in self.nodes if n.qid)
-
-    def has_subquestions(self) -> bool:
-        return len(self.sub_questions) == self.n_hops and all(self.sub_questions)
-
-
-@dataclass(frozen=True)
-class GraphItem:
-    """One parallel question: `nodes` holds every leg's path in leg-major order, then the answer."""
-
-    item_id: str
-    dataset: str
-    question: str
-    # Each leg's nodes end to end, then the answer, which duplicates the node the combinator picks.
-    nodes: tuple[Entity, ...]
-    # One `(start, stop)` half-open span into `nodes` per leg, so a leg reads without the spec.
-    leg_spans: tuple[tuple[int, int], ...] = ()
-    # Single-hop controls, one per edge in the spec's frozen order, the combinator's coming last.
-    sub_questions: tuple[str, ...] = ()
-    # Each leg's own composed question, held as one fact by the over-legs penalty.
-    leg_questions: tuple[str, ...] = ()
-    # Which source item filled each leg, so a comparison's answer position is auditable.
-    option_order: tuple[int, ...] = ()
-    # Indices into `nodes` the pageviews axis can measure, excluding the duplicated answer.
-    measurable: tuple[int, ...] = ()
-
-    reasoning_type: str | None = None
-    aliases_expanded: bool = field(default=False, compare=False)
-
-    @property
-    def answer(self) -> Entity:
-        return self.nodes[-1]
-
-    @property
-    def n_legs(self) -> int:
-        return len(self.leg_spans)
-
-    @property
-    def n_hops(self) -> int:
-        """Every edge the question spans, the combinator's own step included."""
-        return len(self.sub_questions)
-
-    @property
-    def heads(self) -> tuple[Entity, ...]:
-        """The one node of each leg the composed question is allowed to name."""
-        return tuple(self.nodes[start] for start, _ in self.leg_spans)
-
-    @property
-    def bridges(self) -> tuple[Entity, ...]:
-        """The unstated intermediates of every leg, where the compositional penalty is predicted
-        to sit.
-        """
-        return tuple(n for start, stop in self.leg_spans for n in self.nodes[start + 1 : stop])
-
-    def leg_nodes(self, leg: int) -> tuple[Entity, ...]:
-        start, stop = self.leg_spans[leg]
-        return self.nodes[start:stop]
-
-    def entities(self) -> tuple[Entity, ...]:
-        return self.nodes
-
-    def entity_nodes(self) -> tuple[Entity, ...]:
-        """The nodes the pageviews axis can measure, excluding literals and the duplicated
-        answer.
-        """
-        return tuple(self.nodes[i] for i in self.measurable)
 
     def has_subquestions(self) -> bool:
         return len(self.sub_questions) == self.n_hops and all(self.sub_questions)

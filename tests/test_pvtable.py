@@ -56,3 +56,72 @@ def test_rerun_skips_completed_items(tmp_path):
     assert client2.calls == 0  # all present -> no lookups
     assert len(df) == 2
     assert len(pd.read_csv(out_base.with_suffix(".csv"))) == 2
+
+
+class FakeClient(FakeViews):
+    """A `FakeViews` carrying the window and slot bookkeeping `rebuild` records in the sidecar."""
+
+    agent, fallback_agents, fallback_hits, slot_hits = "automated+user", (), 0, {}
+    project, offline = "en.wikipedia", True
+
+    def __init__(self, start: str = "202501", end: str = "202610"):
+        super().__init__()
+        self.start, self.end = start, end
+
+    def cached(self, title: str) -> int:
+        return 1
+
+
+def _frozen_split(root):
+    from comptail.data.paths import items_path
+    from comptail.data.split import dump_items
+
+    split = "work_author_birthplace"
+    dump_items([_item("1"), _item("2")], items_path(split, create=True, root=root))
+    return split
+
+
+def test_window_conflict_reads_the_sidecar(tmp_path):
+    from comptail.freq.pvtable import window_conflict
+
+    base = tmp_path / "freq_table"
+    assert window_conflict(base, "202501-202610") is None
+    base.with_suffix(".meta.json").write_text('{"window": "202201-202412"}')
+    assert window_conflict(base, "202201-202412") is None
+    assert window_conflict(base, "202501-202610") == "202201-202412"
+
+
+def test_rebuild_to_out_root_leaves_the_frozen_table_alone(tmp_path):
+    import json
+
+    from comptail.data.paths import freq_table_base
+    from comptail.freq.pvtable import rebuild
+
+    data, out = tmp_path / "data", tmp_path / "out"
+    split = _frozen_split(data)
+    frozen = freq_table_base(split, create=True, root=data)
+    frozen.with_suffix(".csv").write_text("frozen\n")
+    frozen.with_suffix(".meta.json").write_text('{"window": "202201-202412"}')
+
+    got = rebuild(split, client=FakeClient(), items_root=data, out_root=out)
+    assert got["rows"] == 2 and got["stale"] is None
+    assert frozen.with_suffix(".csv").read_text() == "frozen\n"
+    meta = json.loads(freq_table_base(split, root=out).with_suffix(".meta.json").read_text())
+    assert meta["window"] == "202501-202610"
+
+
+def test_rebuild_refuses_to_overwrite_another_window(tmp_path):
+    import pytest
+
+    from comptail.data.paths import freq_table_base
+    from comptail.freq.pvtable import rebuild
+
+    data = tmp_path / "data"
+    split = _frozen_split(data)
+    frozen = freq_table_base(split, create=True, root=data)
+    frozen.with_suffix(".csv").write_text("frozen\n")
+    frozen.with_suffix(".meta.json").write_text('{"window": "202201-202412"}')
+
+    with pytest.raises(SystemExit, match="--out-root"):
+        rebuild(split, client=FakeClient(), items_root=data, out_root=data)
+    assert frozen.with_suffix(".csv").read_text() == "frozen\n"

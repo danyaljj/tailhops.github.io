@@ -1,6 +1,4 @@
-"""Automated candidate screening: whether a chain skeleton has the pool, the tail and the spread to
-fill a factorial design, measured before any pageview pass or GPU sweep is paid for.
-"""
+"""Screen a candidate chain for pool size, unambiguous answers and spread before it is built."""
 
 from __future__ import annotations
 
@@ -16,14 +14,13 @@ import pandas as pd
 import requests
 
 from comptail.analysis.stats import wilson
-from comptail.analysis.stratification import TAIL_Q, assign_scenarios, axes_for
 from comptail.config import DATA_DIR, WDQS_ENUM_TIMEOUT_S, WDQS_ENUM_URL
 from comptail.data import relgraph
 from comptail.data.chains import CHAIN_SPECS, ChainSpec, predicate_path
-from comptail.data.progress import PhaseReporter, noop
 from comptail.data.schema import Entity
-from comptail.data.templated import _PREFIXES, _val, run_sparql
+from comptail.data.sparql import PREFIXES, run_sparql, value_of
 from comptail.freq.pageviews import PageviewsClient
+from comptail.freq.pvtable import node_axes
 
 # The design contract a candidate has to be able to fill, per cell of the balanced factorial.
 TARGET_PER_CELL = 1000
@@ -83,16 +80,22 @@ def _answer_var(spec: ChainSpec) -> str:
     return f"?n{spec.n_hops}" if spec.terminal_literal else f"?n{spec.n_entity_nodes - 1}"
 
 
-def _ask(query: str, session: requests.Session | None = None) -> list[dict]:
-    """Run one screening query against the enumeration endpoint."""
-    return run_sparql(query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
+def _ask(
+    query: str, session: requests.Session | None = None,
+    timeout_s: float = WDQS_ENUM_TIMEOUT_S, retries: int | None = None,
+) -> list[dict]:
+    """Run one screening query against the enumeration endpoint, a caller that can afford to give
+    up on a slow candidate passing its own timeout and retry budget.
+    """
+    extra = {} if retries is None else {"retries": retries}
+    return run_sparql(query, url=WDQS_ENUM_URL, timeout_s=timeout_s, session=session, **extra)
 
 
-def _where(spec: ChainSpec, *, titles: bool = False) -> str:
+def _where(spec: ChainSpec, *, titles: bool = False, head_filter: bool = False) -> str:
     """The candidate's graph pattern, taken from the spec so the screen counts what the build
     would.
     """
-    return "\n".join(spec.where_lines(titles=titles))
+    return "\n".join(spec.where_lines(titles=titles, head_filter=head_filter))
 
 
 def bridge_concentration(
@@ -102,32 +105,37 @@ def bridge_concentration(
     dominate.
     """
     q = (
-        f"{_PREFIXES}\nSELECT ?n1 (COUNT(*) AS ?c)\nWHERE {{\n"
+        f"{PREFIXES}\nSELECT ?n1 (COUNT(*) AS ?c)\nWHERE {{\n"
         f"  {{ SELECT DISTINCT ?n0 ?n1 {_answer_var(spec)} WHERE {{\n{_where(spec)}\n  }} }}\n"
         f"}}\nGROUP BY ?n1\n"
     )
-    counts = sorted((int(_val(r, "c") or 0) for r in _ask(q, session)), reverse=True)
+    counts = sorted((int(value_of(r, "c") or 0) for r in _ask(q, session)), reverse=True)
     total = sum(counts)
     if not total:
         return 0, 0, float("nan")
     return total, len(counts), sum(counts[:5]) / total
 
 
-def pool_size(spec: ChainSpec, session: requests.Session | None = None) -> tuple[int, int]:
+def pool_size(
+    spec: ChainSpec, session: requests.Session | None = None,
+    timeout_s: float = WDQS_ENUM_TIMEOUT_S, retries: int | None = None,
+    head_filter: bool = False,
+) -> tuple[int, int]:
     """`(heads, unambiguous-gold heads)` — the second now reads hop 0's TRUE Wikidata out-degree
     over the head population, not just what a completed chain happened to show.
     """
-    inner = f"SELECT DISTINCT ?n0 ?n1 {_answer_var(spec)} WHERE {{\n{_where(spec)}\n}}"
+    inner = (f"SELECT DISTINCT ?n0 ?n1 {_answer_var(spec)} "
+             f"WHERE {{\n{_where(spec, head_filter=head_filter)}\n}}")
     path0 = predicate_path(spec.relations[0])
     q = (
-        f"{_PREFIXES}\nSELECT (COUNT(*) AS ?heads) (SUM(IF(?k = 1, 1, 0)) AS ?pool)\nWHERE {{\n"
+        f"{PREFIXES}\nSELECT (COUNT(*) AS ?heads) (SUM(IF(?k = 1, 1, 0)) AS ?pool)\nWHERE {{\n"
         f"  {{ SELECT ?n0 (COUNT(DISTINCT ?n1t) AS ?k) WHERE {{\n"
         f"    ?n0 {path0} ?n1t .\n"
         f"    {{ {inner} }}\n"
         f"  }} GROUP BY ?n0 }}\n}}\n"
     )
-    row = _ask(q, session)[0]
-    return int(_val(row, "heads") or 0), int(_val(row, "pool") or 0)
+    row = _ask(q, session, timeout_s, retries)[0]
+    return int(value_of(row, "heads") or 0), int(value_of(row, "pool") or 0)
 
 
 def distinct_answers(spec: ChainSpec, session: requests.Session | None = None) -> int:
@@ -135,10 +143,10 @@ def distinct_answers(spec: ChainSpec, session: requests.Session | None = None) -
     test.
     """
     q = (
-        f"{_PREFIXES}\nSELECT (COUNT(DISTINCT {_answer_var(spec)}) AS ?n)\n"
+        f"{PREFIXES}\nSELECT (COUNT(DISTINCT {_answer_var(spec)}) AS ?n)\n"
         f"WHERE {{\n{_where(spec)}\n}}\n"
     )
-    return int(_val(_ask(q, session)[0], "n") or 0)
+    return int(value_of(_ask(q, session)[0], "n") or 0)
 
 
 def answer_concentration(
@@ -149,11 +157,11 @@ def answer_concentration(
     """
     var = _answer_var(spec)
     q = (
-        f"{_PREFIXES}\nSELECT {var} (COUNT(*) AS ?c)\nWHERE {{\n"
+        f"{PREFIXES}\nSELECT {var} (COUNT(*) AS ?c)\nWHERE {{\n"
         f"  {{ SELECT DISTINCT ?n0 ?n1 {var} WHERE {{\n{_where(spec)}\n  }} }}\n"
         f"}}\nGROUP BY {var}\n"
     )
-    counts = [int(_val(r, "c") or 0) for r in _ask(q, session)]
+    counts = [int(value_of(r, "c") or 0) for r in _ask(q, session)]
     total = sum(counts)
     if not total:
         return 0, float("nan"), float("nan")
@@ -166,17 +174,16 @@ def colliding_head_fraction(
 ) -> float:
     """The share of heads whose English label another head shares, i.e. the remake problem."""
     q = (
-        f"{_PREFIXES}\nSELECT (SUM(?c) AS ?affected)\nWHERE {{\n"
+        f"{PREFIXES}\nSELECT (SUM(?c) AS ?affected)\nWHERE {{\n"
         f"  {{ SELECT ?lab (COUNT(DISTINCT ?n0) AS ?c) WHERE {{\n{_where(spec)}\n"
         f'    ?n0 rdfs:label ?lab . FILTER(LANG(?lab) = "en")\n  }} GROUP BY ?lab }}\n'
         f"  FILTER(?c > 1)\n}}\n"
     )
-    return int(_val(_ask(q, session)[0], "affected") or 0) / max(heads, 1)
+    return int(value_of(_ask(q, session)[0], "affected") or 0) / max(heads, 1)
 
 
 def sample_titles(
-    spec: ChainSpec, rows_total: int, n: int, session: requests.Session | None = None,
-    on_batch: Callable[[int, int], None] | None = None,
+    spec: ChainSpec, rows_total: int, n: int, session: requests.Session | None = None
 ) -> list[tuple[str, ...]]:
     """Enwiki titles for `n` chains drawn across the whole result, which QLever orders by label
     rather than QID so the draw is popularity-neutral.
@@ -185,36 +192,38 @@ def sample_titles(
     per = max(1, -(-n // _SAMPLE_BATCHES))
     span = max(rows_total - per, 0)
     out: list[tuple[str, ...]] = []
-    if on_batch:
-        on_batch(0, _SAMPLE_BATCHES)
     for b in range(_SAMPLE_BATCHES):
         offset = round(b * span / max(_SAMPLE_BATCHES - 1, 1))
         q = (
-            f"{_PREFIXES}\nSELECT DISTINCT {sel}\nWHERE {{\n{_where(spec, titles=True)}\n}}\n"
+            f"{PREFIXES}\nSELECT DISTINCT {sel}\nWHERE {{\n{_where(spec, titles=True)}\n}}\n"
             f"LIMIT {per} OFFSET {offset}\n"
         )
         for row in _ask(q, session):
-            titles = tuple(_val(row, f"n{i}Title") or "" for i in spec.sitelink_indices)
+            titles = tuple(value_of(row, f"n{i}Title") or "" for i in spec.sitelink_indices)
             if all(titles):
                 out.append(titles)
-        if on_batch:
-            on_batch(b + 1, _SAMPLE_BATCHES)
     return out
 
 
-def pageview_frame(chains: list[tuple[str, ...]], client: PageviewsClient,
-                   on_row: Callable[[int, int], None] | None = None) -> pd.DataFrame:
+def pageview_frame(chains: list[tuple[str, ...]], client: PageviewsClient) -> pd.DataFrame:
     """One `pv_node{i}` column per measurable node, fetched cache-first."""
     cache: dict[str, int] = {}
     rows = []
-    for n, titles in enumerate(chains, start=1):
+    for titles in chains:
         for title in titles:
             if title not in cache:
                 cache[title] = client.views_for_entity(Entity(name=title, wiki_title=title))
         rows.append({f"pv_node{i}": cache[t] for i, t in enumerate(titles)})
-        if on_row:
-            on_row(n, len(chains))
     return pd.DataFrame(rows)
+
+
+# An item is in the tail of a node when it sits in that node's bottom quarter of pageviews.
+TAIL_Q = 0.25
+
+
+def axes_for(df: pd.DataFrame) -> tuple[str, ...]:
+    """The pageview column of every node a sample measured."""
+    return tuple(node_axes(df)) or ("pv_head", "pv_bridge", "pv_answer")
 
 
 def _log10(values: np.ndarray) -> np.ndarray:
@@ -235,13 +244,12 @@ def level_gaps(df: pd.DataFrame) -> list[float]:
 
 
 def project_per_cell(df: pd.DataFrame, pool: int) -> tuple[float, float, float]:
-    """Project the binding all-tail cell from the sample's own quartile cut, with a Wilson
-    interval.
-    """
-    tagged = assign_scenarios(df)
-    all_tail = "t" * len(axes_for(df))
-    hits = int((tagged["scenario"] == all_tail).sum())
-    p, lo, hi = wilson(hits, len(tagged))
+    """How many items of the pool sit in the tail of every node at once, with a Wilson interval."""
+    tail = np.ones(len(df), dtype=bool)
+    for axis in axes_for(df):
+        values = df[axis].to_numpy(dtype=float)
+        tail &= values <= np.quantile(values, TAIL_Q)
+    p, lo, hi = wilson(int(tail.sum()), len(df))
     return p * pool, lo * pool, hi * pool
 
 
@@ -284,31 +292,17 @@ def screen_candidate(
     calibration: bool = False,
     session: requests.Session | None = None,
     client: PageviewsClient | None = None,
-    on_phase: PhaseReporter | None = None,
 ) -> CandidateReport:
     """Measure one skeleton end to end and gate it against the design contract."""
     owned = client is None
     client = client or PageviewsClient()
-    # A named step for whoever is drawing a progress bar; every CLI path leaves it None.
-    phase = on_phase or noop
     try:
-        # The four structural queries are named one by one rather than as a single "structure"
-        # step, since each is minutes on a heavy chain and a bar that cannot see the boundary
-        # between them cannot move for the length of all four.
-        phase("bridges")
         rows_total, bridges, top5 = bridge_concentration(spec, session)
-        phase("pool")
         heads, pool = pool_size(spec, session)
-        phase("answers")
         answers, top1_answer, entropy = answer_concentration(spec, session)
-        phase("collisions")
         colliding = colliding_head_fraction(spec, heads, session)
-        phase("sample")
-        chains = sample_titles(spec, rows_total, sample_n, session,
-                               on_batch=lambda d, n: phase("sample", d, n))
-        phase("pageviews", 0, len(chains))
-        df = pageview_frame(chains, client, on_row=lambda d, n: phase("pageviews", d, n))
-        phase("gates")
+        chains = sample_titles(spec, rows_total, sample_n, session)
+        df = pageview_frame(chains, client)
     finally:
         if owned:
             client.close()

@@ -1,7 +1,4 @@
-"""Pageview-table builder: TwoHopItem -> Wikipedia pageviews -> one resumable CSV row per item, plus
-a
-parquet.
-"""
+"""Build a split's pageview table, one row per item with every node's pageviews."""
 
 from __future__ import annotations
 
@@ -10,7 +7,7 @@ import csv
 import json
 import math
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -19,10 +16,11 @@ import pandas as pd
 from tqdm import tqdm
 
 from comptail import config
-from comptail.data import item_kind, load_pool_items
+from comptail.data import load_pool_items
 from comptail.data.naming import DEFAULT_SPLIT
 from comptail.data.paths import freq_table_base, items_path, splits_with_freq_table
-from comptail.data.schema import Entity, GraphItem, MultiHopItem, TwoHopItem
+from comptail.data.schema import Entity, MultiHopItem, TwoHopItem
+from comptail.data.split import sniff_item_kind
 from comptail.freq.pageviews import PageviewsClient, ZeroOnMiss, pageview_title
 
 FIELDNAMES = [
@@ -94,10 +92,8 @@ def add_geomean_axis(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_canonical_axes(df: pd.DataFrame) -> pd.DataFrame:
-    """Give an N-hop freq table the head/bridge/answer columns every 2-hop figure reads.
-
-    `bridge` is the minimum over the intermediates, the axis H2 stratifies on, and `answer` is the
-    last MEASURABLE node, since a literal terminal has no pageview at all.
+    """Give an N-hop freq table head/bridge/answer columns, the bridge being the least popular
+    intermediate and the answer the last node that has pageviews.
     """
     if "pv_head" in df.columns or not (axes := node_axes(df)):
         return df
@@ -109,15 +105,6 @@ def add_canonical_axes(df: pd.DataFrame) -> pd.DataFrame:
     )
     for role in ("head", "bridge", "answer"):
         out[f"f_{role}"] = out[f"pv_{role}"]
-    return out
-
-
-def leg_axes(df: pd.DataFrame) -> list[str]:
-    """The `pv_leg{j}` columns of a parallel table, which is the axis its design stratifies on."""
-    j, out = 0, []
-    while f"pv_leg{j}" in df.columns:
-        out.append(f"pv_leg{j}")
-        j += 1
     return out
 
 
@@ -133,53 +120,7 @@ def multihop_fieldnames(n_nodes: int) -> list[str]:
     return cols
 
 
-def graph_fieldnames(n_nodes: int, n_legs: int) -> list[str]:
-    """Column names for a parallel table — the N-hop ones plus a per-leg axis and the canonical
-    triple, which a graph writes itself because its answer duplicates one of several heads.
-    """
-    cols = multihop_fieldnames(n_nodes)
-    cols += [f"pv_leg{j}" for j in range(n_legs)]
-    cols += ["min_leg_freq"]
-    cols += [f"pv_{role}" for role in ("head", "bridge", "answer")]
-    cols += [f"f_{role}" for role in ("head", "bridge", "answer")]
-    return cols
-
-
-def _geomean(values: Sequence[float]) -> float:
-    """Geometric mean over pageviews, each floored at 1 so one zero does not zero the whole leg."""
-    if not values:
-        return 0.0
-    logs = [math.log10(max(float(v), 1.0)) for v in values]
-    return float(10.0 ** (sum(logs) / len(logs)))
-
-
-def build_graph_row(item: GraphItem, client: _ViewsClient) -> dict:
-    """Pageviews for one parallel item, adding the per-leg axis and its own canonical triple."""
-    row = build_multihop_row(item, client)
-    # Keyed on the node's own index, since a parallel item's answer repeats one of its heads.
-    pv = {node: row[f"pv_node{i}"] for i, node in enumerate(item.measurable)}
-    legs = [
-        [pv[i] for i in item.measurable if start <= i < stop]
-        for start, stop in item.leg_spans
-    ]
-    for j, values in enumerate(legs):
-        row[f"pv_leg{j}"] = _geomean(values)
-    row["min_leg_freq"] = min((min(v) for v in legs if v), default=0)
-    heads = [start for start, _ in item.leg_spans]
-    # The hardest head to know bounds the question, and the answer is whichever head won.
-    row["pv_head"] = min((pv[i] for i in heads if i in pv), default=0)
-    row["pv_bridge"] = min(
-        (pv[i] for i in item.measurable if i not in heads), default=row["pv_head"]
-    )
-    row["pv_answer"] = next(
-        (pv[i] for i in heads if i in pv and item.nodes[i].qid == item.answer.qid), 0
-    )
-    for role in ("head", "bridge", "answer"):
-        row[f"f_{role}"] = row[f"pv_{role}"]
-    return row
-
-
-def build_multihop_row(item: MultiHopItem | GraphItem, client: _ViewsClient) -> dict:
+def build_multihop_row(item: MultiHopItem, client: _ViewsClient) -> dict:
     """Pageviews for one N-hop item's measurable nodes, as a CSV/DataFrame row dict."""
     nodes = item.entity_nodes()
     pvs = [client.views_for_entity(e) for e in nodes]
@@ -200,22 +141,14 @@ def build_multihop_row(item: MultiHopItem | GraphItem, client: _ViewsClient) -> 
     return row
 
 
-# Rows between progress callbacks, since a bar redraws about once a second and the callback takes
-# a lock the webapp's request threads also want.
-_PROGRESS_ROWS = 200
-
-
 def build_multihop_table(
-    items: Iterable[MultiHopItem | GraphItem],
+    items: Iterable[MultiHopItem],
     out_base: Path,
     client: _ViewsClient,
     *,
     fresh: bool = False,
-    on_row: Callable[[int, int], None] | None = None,
 ) -> pd.DataFrame:
-    """Build/extend an N-hop or parallel pageview table, appending rows as they complete and
-    skipping ones already present.
-    """
+    """Build or extend an N-hop pageview table, writing each row as it completes."""
     items = list(items)
     if not items:
         raise ValueError("cannot build a pageview table from no items")
@@ -225,13 +158,7 @@ def build_multihop_table(
         csv_path.unlink(missing_ok=True)
         parquet_path.unlink(missing_ok=True)
 
-    first = items[0]
-    graph = isinstance(first, GraphItem)
-    n_nodes = len(first.entity_nodes())
-    fieldnames = (
-        graph_fieldnames(n_nodes, first.n_legs) if isinstance(first, GraphItem)
-        else multihop_fieldnames(n_nodes)
-    )
+    fieldnames = multihop_fieldnames(len(items[0].entity_nodes()))
     done = done_item_ids(csv_path)
     new_file = not csv_path.exists()
     with csv_path.open("a", newline="") as fh:
@@ -239,21 +166,11 @@ def build_multihop_table(
         if new_file:
             writer.writeheader()
             fh.flush()
-        for n, item in enumerate(tqdm(items, desc=out_base.name), start=1):
+        for item in tqdm(items, desc=out_base.name):
             if item.item_id in done:
                 continue
-            row = (
-                build_graph_row(item, client) if graph and isinstance(item, GraphItem)
-                else build_multihop_row(item, client)
-            )
-            writer.writerow(row)
+            writer.writerow(build_multihop_row(item, client))
             fh.flush()  # durable per row: a kill loses at most the in-flight item
-            # Every _PROGRESS_ROWS rather than every row, since a webapp bar redraws at 1 Hz and
-            # the callback is under a lock the request threads also take.
-            if on_row and n % _PROGRESS_ROWS == 0:
-                on_row(n, len(items))
-    if on_row:
-        on_row(len(items), len(items))
 
     df = pd.read_csv(csv_path)
     df.to_parquet(parquet_path)
@@ -301,9 +218,8 @@ def build_table(
     *,
     fresh: bool = False,
 ) -> pd.DataFrame:
-    """Build/extend a pageview table, appending rows to CSV as they complete and skipping ones
-    already
-    present.
+    """Build or extend a pageview table, appending each row as it completes and skipping any already
+    there.
     """
     csv_path = out_base.with_suffix(".csv")
     parquet_path = out_base.with_suffix(".parquet")
@@ -369,6 +285,25 @@ def write_meta(out_base: Path, client: PageviewsClient, rows: int, uncounted: tu
     return path
 
 
+def window_conflict(out_base: Path, window: str) -> str | None:
+    """The window an existing table at `out_base` was built on, when it is not `window`."""
+    meta = out_base.with_suffix(".meta.json")
+    if not meta.exists():
+        return None
+    recorded = json.loads(meta.read_text()).get("window")
+    return recorded if recorded and recorded != window else None
+
+
+def refuse_window_conflict(out_base: Path, window: str) -> None:
+    """Stop before a table built on one pageview window is overwritten or resumed on another."""
+    recorded = window_conflict(out_base, window)
+    if recorded:
+        raise SystemExit(
+            f"{out_base.with_suffix('.csv')} was built on window {recorded}, not {window}; "
+            "pass --out-root to write this window's tables under a separate root."
+        )
+
+
 def archive_table(out_base: Path) -> Path | None:
     """Move an existing table aside under the pipeline's own `.stale-<ts>` name, since the axis it
     was built on is not the one replacing it.
@@ -384,20 +319,22 @@ def archive_table(out_base: Path) -> Path | None:
 
 
 def rebuild(split: str, *, client: PageviewsClient, limit: int | None = None,
-            archive: bool = True, zero_missing: bool = False) -> dict:
+            archive: bool = True, zero_missing: bool = False,
+            items_root: Path | None = None, out_root: Path | None = None) -> dict:
     """Rebuild one split's pageview table from its frozen items, returning what it cost."""
-    source = items_path(split)
+    source = items_path(split, root=items_root)
     if not source.exists():
         raise SystemExit(f"{source} not found — run `python -m comptail.data.chains` first.")
     items = load_pool_items(split, source)
     if limit is not None:
         items = items[:limit]
-    out_base = freq_table_base(split, create=True)
+    out_base = freq_table_base(split, create=True, root=out_root)
+    refuse_window_conflict(out_base, f"{client.start}-{client.end}")
     stale = archive_table(out_base) if archive else None
     uncounted = uncounted_titles(items, client)
-    chain = item_kind(split, source) in ("chain", "graph")
+    chain = sniff_item_kind(source) == "chain"
     if chain:
-        df = build_multihop_table(cast(list[MultiHopItem | GraphItem], items), out_base, client,
+        df = build_multihop_table(cast(list[MultiHopItem], items), out_base, client,
                                  fresh=True)
     else:
         df = build_table(cast(list[TwoHopItem], items), out_base, client, fresh=True)
@@ -423,7 +360,15 @@ def main() -> None:
                     help="read a title no slot has counted as the zero the closed window makes it")
     ap.add_argument("--rebuild", action="store_true",
                     help="archive each existing table as .stale-<ts> and rebuild it from scratch")
+    ap.add_argument("--start", default=config.PAGEVIEWS_START,
+                    help="first YYYYMM of the pageview window to read (default: %(default)s)")
+    ap.add_argument("--end", default=config.PAGEVIEWS_END,
+                    help="last YYYYMM of the pageview window to read (default: %(default)s)")
+    ap.add_argument("--out-root", type=Path, default=None,
+                    help="write tables under this root's {n}-hop/{pool}/ instead of the data dir, "
+                         "reading items from the data dir either way")
     args = ap.parse_args()
+    window = {"start": args.start, "end": args.end}
 
     splits = (splits_with_freq_table() if args.split == ["all"] else args.split)
     fallbacks: tuple[str, ...] = () if args.no_fallback else config.PAGEVIEWS_FALLBACK_AGENTS
@@ -436,10 +381,10 @@ def main() -> None:
         print(f"[pvtable] rebuilding {len(splits)} tables on agent={args.agent}"
               f"{'' if fallbacks else ' (no fallback)'}")
         for split in splits:
-            client = cls(agent=args.agent, fallback_agents=fallbacks, offline=offline)
+            client = cls(agent=args.agent, fallback_agents=fallbacks, offline=offline, **window)
             try:
                 out = rebuild(split, client=client, limit=args.limit,
-                              zero_missing=args.zero_missing)
+                              zero_missing=args.zero_missing, out_root=args.out_root)
             finally:
                 client.close()
             print(f"[pvtable] {out['split']}: {out['rows']:,} rows, "
@@ -454,26 +399,26 @@ def main() -> None:
     source = items_path(split)
     if not source.exists():
         raise SystemExit(f"{source} not found — run `python -m comptail.data.templated` first.")
-    # A parallel pool's rows carry a node per leg, so it takes the N-hop builder too.
-    chain = item_kind(split, source) in ("chain", "graph")
+    chain = sniff_item_kind(source) == "chain"
     items = load_pool_items(split, source)
     if args.limit is not None:
         items = items[: args.limit]
     print(f"[{split}] read {len(items)} frozen items <- {source}")
 
-    out_base = freq_table_base(split, create=True)
+    out_base = freq_table_base(split, create=True, root=args.out_root)
+    refuse_window_conflict(out_base, f"{args.start}-{args.end}")
     if not args.fresh:
         n_done = len(done_item_ids(out_base.with_suffix(".csv")))
         if n_done:
             print(f"[{split}] resuming: {n_done} rows already present, skipping them")
 
-    client = cls(agent=args.agent, fallback_agents=fallbacks, offline=offline)
+    client = cls(agent=args.agent, fallback_agents=fallbacks, offline=offline, **window)
     try:
         uncounted = uncounted_titles(items, client)
         # `chain` picked the loader above, so it also decides which item type `items` holds.
         if chain:
             df = build_multihop_table(
-                cast(list[MultiHopItem | GraphItem], items), out_base, client, fresh=args.fresh
+                cast(list[MultiHopItem], items), out_base, client, fresh=args.fresh
             )
         else:
             df = build_table(cast(list[TwoHopItem], items), out_base, client, fresh=args.fresh)

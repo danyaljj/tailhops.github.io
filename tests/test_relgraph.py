@@ -117,18 +117,6 @@ def test_a_relation_with_too_few_distinct_values_has_no_axis_to_stratify(graph):
     assert reject_hop(props["P57"], narrow, set()) == "low_diversity"
 
 
-def test_only_an_unenumerable_reject_is_fatal_and_every_prior_can_be_overruled(graph):
-    # The priors state what the property table EXPECTS; only a literal mid-chain makes the
-    # enumeration empty by construction, and it is the one a caller may not waive.
-    from comptail.data.relgraph import fatal_reject
-
-    assert fatal_reject("nonentity_middle")
-    for prior in ("low_diversity", "multi_valued", "thin_property", "not_measured",
-                  "same_property", "inverse_pair", "no_composition",
-                  "unaskable:P910:wikipedia_internal"):
-        assert not fatal_reject(prior)
-
-
 def test_an_uncounted_property_is_rejected_rather_than_scored_from_zeros(graph):
     props, *_ = graph
     assert reject_hop(props["P57"], Property("P0", "x", "WikibaseItem", n_rows=10**6),
@@ -271,31 +259,37 @@ def test_a_prefix_question_truncates_before_its_own_hop_nests_the_phrase(graph):
                 if s.relations == "P57>P69>P571")
     spec = spec_from_skeleton(skel, props, {"Q11424": "film"})
     assert spec.prefix_q_tmpls == ("Where did the director of {film} study?",)
+    # The old "the school that ... attended" put "attended founded?" together; a noun phrase
+    # cannot collide with the outer question's own tail whatever it nests inside.
     assert spec.question_tmpl == (
-        "In what year was the school that the director of {film} attended founded?")
+        "In what year was the alma mater of the director of {film} founded?")
 
 
-def test_every_relative_clause_of_phrase_carries_an_explicit_marker():
-    # {x} at the end of the phrase (a noun phrase, or a passive/participial "... by/in {x}") is
-    # unambiguous when nested; {x} mid-phrase needs an explicit "that"/"where" or nesting it
-    # produces an unmarked, garbled run-on once two or more stack in one chain.
+def test_every_of_phrase_is_a_noun_phrase_ending_in_its_placeholder():
+    # A phrase ending mid-clause collides with the outer question once nested ("the body of water
+    # that {x} is on" in "What is {x} best known for?"), while one ending in {x} never can.
     for pid, (_, of) in PHRASINGS.items():
-        if not of.endswith("{x}"):
-            assert "that " in of or "where " in of, (
-                f"{pid}: {of!r} needs an explicit relative pronoun")
+        assert of.endswith("{x}"), f"{pid}: {of!r} must end with its placeholder"
+
+
+def test_no_of_phrase_re_prepends_a_noun_its_source_already_carries():
+    # P1308 used to read "the holder of the office of {x}", which after P1313's "the office of the
+    # head of government of {x}" rendered "the office of the office of" -- see CLAUDE.md.
+    nested = PHRASINGS["P1308"][1].format(x=PHRASINGS["P1313"][1].format(x="{x}"))
+    assert "office of the office" not in nested
 
 
 def test_stacked_relative_clauses_stay_readable_when_nested_four_deep():
-    # P17 and P1001 are both verb-final ("... is in", "... applies to"); nested together without
-    # "that" this chain produced exactly the garbled run-on a reviewer flagged as unreadable.
+    # P17 and P1001 were both verb-final ("... is in", "... applies to"); nested together they
+    # produced exactly the garbled run-on a reviewer flagged as unreadable, and as noun phrases
+    # they nest with no marker needed at all.
     props = {p: _prop(p, label) for p, label in
               (("P840", "setting"), ("P17", "country"), ("P163", "flag"),
                ("P1001", "jurisdiction"))}
     skel = _skel("P840>P17>P163>P1001", n_hops=4)
     spec = spec_from_skeleton(skel, props, {})
     assert spec.question_tmpl == (
-        "What jurisdiction does the flag of the country that the setting of {entity} is in "
-        "apply to?"
+        "What is the jurisdiction of the flag of the country of the setting of {entity}?"
     )
 
 

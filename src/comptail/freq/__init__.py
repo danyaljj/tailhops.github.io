@@ -1,1 +1,1 @@
-"""The popularity instrument: Wikipedia pageviews, caching, and association metrics."""
+"""The popularity axis: Wikipedia pageviews, rebuilt from the dumps and cached locally."""

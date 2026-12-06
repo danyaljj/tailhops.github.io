@@ -33,7 +33,7 @@ trap 'echo "ERROR: failed at line $LINENO" >&2' ERR
 
 QROOT=/archive/mbrownr1/qlever
 DIR=$QROOT/wikidata-truthy
-REPO=/home/mbrownr1/comptail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 PORT="${PORT:-7001}"
 export PATH=/scratch/mbrownr1/qlever/bin:$PATH
 export LC_ALL=C

@@ -8,7 +8,7 @@ import json
 import re
 
 from comptail.agent.provider import SearchResult
-from comptail.eval.runner import REASONING_SYSTEM
+from comptail.eval.prompts import REASONING_SYSTEM
 
 TOOL_NAME = "search"
 

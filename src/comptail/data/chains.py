@@ -1,5 +1,5 @@
-"""Templated N-hop dataset construction, generalizing the 2-hop `ChainSchema` to a chain of
-relations whose terminal hop may yield a literal rather than an entity.
+"""Build an N-hop split: every chain a `ChainSpec`'s relations allow, asked through its
+templates.
 """
 
 from __future__ import annotations
@@ -17,17 +17,17 @@ from comptail.config import WDQS_ENUM_TIMEOUT_S, WDQS_ENUM_URL
 from comptail.data.naming import check_node_names, slug_from_nodes
 from comptail.data.paths import items_path
 from comptail.data.schema import Entity, MultiHopItem
-from comptail.data.split import dump_multihop_items
-from comptail.data.templated import (
-    _ENWIKI,
-    _PREFIXES,
-    _alias_map_qlever,
-    _aliases_from_altlabel,
-    _is_bare_qid,
-    _qid_from_uri,
-    _val,
+from comptail.data.sparql import (
+    ENWIKI,
+    PREFIXES,
+    fetch_aliases,
+    is_bare_qid,
+    qid_from_uri,
     run_sparql,
+    split_aliases,
+    value_of,
 )
+from comptail.data.split import dump_multihop_items
 
 
 def _tmpl_fields(tmpl: str) -> set[str]:
@@ -189,21 +189,24 @@ class ChainSpec:
         return self.prefix_q_tmpls[k - 2].format(**self._fields(names, qualifier))
 
     def where_lines(
-        self, *, titles: bool = True, sitelinks: bool = True, labels: bool = False
+        self, *, titles: bool = True, sitelinks: bool = True, labels: bool = False,
+        head_filter: bool = False,
     ) -> list[str]:
         """The graph pattern defining this chain, shared by the enumeration and the screener so
         both count the same thing.
         """
         lines = []
-        if self.head_type_include:
-            good = " ".join(f"wd:{qid}" for qid in self.head_type_include)
-            lines += [f"  VALUES ?headKind {{ {good} }}", "  ?n0 wdt:P31/wdt:P279* ?headKind ."]
+        kinds = " ".join(f"wd:{qid}" for qid in self.head_type_include)
+        # Leading-triple form by default, since on a chain whose head class is narrower than its
+        # first relation that is the plan QLever wants — see CLAUDE.md's "head type screen".
+        if self.head_type_include and not head_filter:
+            lines += [f"  VALUES ?headKind {{ {kinds} }}", "  ?n0 wdt:P31/wdt:P279* ?headKind ."]
         sitelink_set = set(self.sitelink_indices) if sitelinks else set()
 
         def node_lines(i: int) -> list[str]:
             out = []
             if i in sitelink_set:
-                out.append(f"  ?n{i}Article schema:about ?n{i} ; schema:isPartOf <{_ENWIKI}>"
+                out.append(f"  ?n{i}Article schema:about ?n{i} ; schema:isPartOf <{ENWIKI}>"
                             + (f" ; schema:name ?n{i}Title ." if titles else " ."))
             if labels and i < self.n_entity_nodes:
                 out.append(f'  OPTIONAL {{ ?n{i} rdfs:label ?n{i}Label . '
@@ -219,6 +222,11 @@ class ChainSpec:
             lines += node_lines(i + 1)
         if self.head_qualifier:
             lines.append(f"  ?n0 wdt:{self.head_qualifier[0]} ?n0Qual .")
+        # The membership-test form, for the opposite regime: a head class broader than the chain
+        # itself, where the leading triple closes P31/P279* over the graph before a hop narrows it.
+        if self.head_type_include and head_filter:
+            lines += ["  FILTER EXISTS {", f"    VALUES ?headKind {{ {kinds} }}",
+                      "    ?n0 wdt:P31/wdt:P279* ?headKind .", "  }"]
         return lines
 
     def sparql(self, limit: int | None = None) -> str:
@@ -238,7 +246,7 @@ class ChainSpec:
             sel += f" ?n{self.n_hops}"
         body = "\n".join(lines)
         tail = f"\nLIMIT {int(limit)}" if limit is not None else ""
-        return _PREFIXES + f"\nSELECT DISTINCT {sel}\nWHERE {{\n{body}\n}}{tail}\n"
+        return PREFIXES + f"\nSELECT DISTINCT {sel}\nWHERE {{\n{body}\n}}{tail}\n"
 
 
 # The natural kinds a P61 head is *discovered* in rather than invented, led by the asteroids that
@@ -273,8 +281,8 @@ DISCOVERED_KINDS: tuple[str, ...] = (
     "Q5",          # human
 )
 
-# HB: P61 means "discoverer OR inventor", so the head type screen is what makes this an inventions
-# chain — see "Conventions & gotchas" before using it.
+# P61 means "discoverer or inventor", so only the head type screen makes this a chain about
+# inventions.
 INVENTION_SCHOOL_SPEC = ChainSpec(
     relations=("P61", "P69", "P571"),  # inventor -> educated at -> inception
     node_names=("invention", "inventor", "school", "year"),
@@ -292,7 +300,7 @@ INVENTION_SCHOOL_SPEC = ChainSpec(
     head_type_exclude=DISCOVERED_KINDS,
 )
 
-# HE: the same skeleton on P84, whose heads are a genuinely deeper tail than the 2-hop pool.
+# The same skeleton on P84 (architect), whose heads are a genuinely deeper tail than the 2-hop pool.
 BUILDING_ARCHITECT_SPEC = ChainSpec(
     relations=("P84", "P69", "P571"),  # architect -> educated at -> inception
     node_names=("building", "architect", "school", "year"),
@@ -308,8 +316,8 @@ BUILDING_ARCHITECT_SPEC = ChainSpec(
     terminal_literal=True,
 )
 
-# HB's other half: the asteroids the invention chain screens OUT, taken on their own terms as a
-# numbered pool whose eponymous names are stripped rather than dropped.
+# The asteroids the invention chain screens out, as a numbered pool whose eponymous names are
+# stripped rather than dropped.
 ASTEROID_SCHOOL_SPEC = ChainSpec(
     relations=("P61", "P69", "P571"),  # discoverer -> educated at -> inception
     node_names=("asteroid", "discoverer", "school", "year"),
@@ -413,11 +421,8 @@ ARTICLE_AUTHOR_OCCUPATION_SPEC = ChainSpec(
     reasoning_type="6hop_template",
 )
 
-# The best-surviving depth-3 metapath mined for head class Q1076486 (sports venue) in the 2026-08-21
-# HOPS=8 walk (job 18084): near single-valued (measured fanout 1.23) with 312/503 sampled heads
-# resolving. The class's deeper (5-7 hop) survivors all round-trip through a shares-border-with or
-# basin-country detour back onto a node already on the chain, so this 3-hop prefix is the deepest
-# genuinely non-repeating path the walk found for this class — see the 8-hop discovery notes.
+# The deepest sports-venue path the 2026-08-21 metapath walk found that never returns to a node it
+# has already visited (fanout 1.23, 312 of 503 sampled heads resolving).
 SPORTS_VENUE_CAPITAL_SPEC = ChainSpec(
     relations=("P131", "P131", "P36"),  # located in -> located in -> capital
     node_names=("venue", "settlement", "region", "capital"),
@@ -433,103 +438,8 @@ SPORTS_VENUE_CAPITAL_SPEC = ChainSpec(
     head_type_include=("Q1076486",),
 )
 
-# The one Q1076486 (sports venue) metapath the 2026-08-21 HOPS=8 walk carried to depth 7 (job
-# 18084). CAVEAT carried over from the walk read, not fixed here: `applies to jurisdiction` on a
-# country's flag round-trips onto the same country `shares border with` already reached two hops
-# earlier, so `jurisdiction` (node 4) is very often QID-identical to `neighbor` (node 2) — a
-# non-adjacent repeat `has_vacuous_hop` does not catch, since it only screens a hop landing on its
-# OWN source. The chain is 7 real edges, but hops 3-4 frequently contribute no new entity. See
-# [[comptail-8hop-discovery-in-flight]].
-LYRICIST_BIRTHDATE_SPEC = ChainSpec(
-    relations=("P17", "P47", "P163", "P1001", "P85", "P676", "P569"),
-    node_names=(
-        "venue", "country", "neighbor", "flag", "jurisdiction", "anthem", "lyricist", "birthdate",
-    ),
-    question_tmpl=(
-        "What is the date of birth of the lyricist of the anthem of the jurisdiction of the flag "
-        "of the country bordering the country that {venue} is located in?"
-    ),
-    sub_q_tmpls=(
-        "What country is {venue} located in?",
-        "What country borders {country}?",
-        "What is {neighbor}'s flag?",
-        "What jurisdiction does {flag} apply to?",
-        "What is {jurisdiction}'s anthem?",
-        "Who wrote the lyrics to {anthem}?",
-        "What is {lyricist}'s date of birth?",
-    ),
-    prefix_q_tmpls=(
-        "What country borders the country that {venue} is located in?",
-        "What is the flag of the country bordering the country that {venue} is located in?",
-        "What jurisdiction does the flag of the country bordering the country that {venue} is "
-        "located in apply to?",
-        "What is the anthem of the jurisdiction of the flag of the country bordering the country "
-        "that {venue} is located in?",
-        "Who wrote the lyrics to the anthem of the jurisdiction of the flag of the country "
-        "bordering the country that {venue} is located in?",
-    ),
-    reasoning_type="7hop_template",
-    terminal_literal=True,
-    head_type_include=("Q1076486",),
-)
-
-# The five depth-8 metapaths that survived MEASUREMENT, not the walk's own sample: of the 71
-# candidates with a bottleneck node above 10,000 distinct objects, these are the only ones failing
-# a single screen gate. Measured against QLever 2026-08-23, 0 endpoint errors — see "Candidate
-# discovery". Each fails ONLY `colliding_head_frac` (0.131-0.181), which is shipped precedent:
-# `film_director_birthplace` sits at 0.176. Their bridge concentration is 0.0038-0.0167 against a
-# 0.15 gate, i.e. 10-40x better than required, which is what makes them worth building for H2 —
-# a pool whose top-5 bridges carry most of its items cannot measure a bridge effect at all.
-# Selection rule that found them, and the one to reuse: rank a deep chain by its BOTTLENECK node
-# (the smallest `n_objects` on the chain), never by projected heads, and never screen it with a
-# `head_type_include` — on nine sitelink joins the P31/P279* closure times out at 1832s, and where
-# it did complete it made the pool WORSE (top1 0.130 -> 0.254, bridge 0.818 -> 0.962).
-
-# pool 50,750 / 161 answers / top1 0.086 / entropy 5.48 / bridge 0.0167 — the largest usable depth-8
-# pool measured, on the same P57>P19 prefix `film_director_birthplace` already costs.
-FILM_POSITION_JURISDICTION_SPEC = ChainSpec(
-    # director -> born -> capital of -> in -> head of gov -> position -> part of -> jurisdiction
-    relations=("P57", "P19", "P1376", "P131", "P6", "P39", "P361", "P1001"),
-    node_names=(
-        "film", "director", "birthplace", "state", "region", "premier", "position", "body",
-        "jurisdiction",
-    ),
-    question_tmpl=(
-        "What jurisdiction does the body containing the position held by the head of government "
-        "of the administrative region containing the state that the birthplace of the director of "
-        "{film} is the capital of apply to?"
-    ),
-    sub_q_tmpls=(
-        "Who directed {film}?",
-        "Where was {director} born?",
-        "What is {birthplace} the capital of?",
-        "What administrative region is {state} located in?",
-        "Who is the head of government of {region}?",
-        "What position does {premier} hold?",
-        "What is {position} part of?",
-        "What jurisdiction does {body} apply to?",
-    ),
-    prefix_q_tmpls=(
-        "Where was the director of {film} born?",
-        "What is the birthplace of the director of {film} the capital of?",
-        "What administrative region contains the state that the birthplace of the director of "
-        "{film} is the capital of?",
-        "Who is the head of government of the administrative region containing the state that the "
-        "birthplace of the director of {film} is the capital of?",
-        "What position is held by the head of government of the administrative region containing "
-        "the state that the birthplace of the director of {film} is the capital of?",
-        "What body contains the position held by the head of government of the administrative "
-        "region containing the state that the birthplace of the director of {film} is the capital "
-        "of?",
-    ),
-    reasoning_type="8hop_template",
-)
-
-# The four `P13602` music chains, whose heads are singles (52,899 enwiki articles) and whose bridge
-# concentration is the best of any depth-8 chain measured (0.0042-0.0066). `P155`/`P156` open two of
-# them on the ladder relations `relgraph.LADDER_PIDS` whitelists, which is what keeps a
-# single -> album hop from being the shortcut it would otherwise be: the single and its album share
-# a performer, so entering through the NEIGHBOURING single makes hop 2 carry real information.
+# The `P13602` music chains enter through a neighbouring single (`P155`/`P156`), since a single and
+# its own album share a performer and the album hop would otherwise be a shortcut.
 SINGLE_PREDECESSOR_CAPITAL_SPEC = ChainSpec(
     # follows -> from album -> performer -> label -> founder -> born -> in -> capital
     relations=("P155", "P13602", "P175", "P264", "P112", "P19", "P131", "P36"),
@@ -642,672 +552,6 @@ SINGLE_ALBUM_WATER_SPEC = ChainSpec(
     reasoning_type="8hop_template",
 )
 
-# The one literal-terminal chain of the five: pool 5,142 / 174 answers / top1 0.084, the lowest
-# guessing floor measured at this depth.
-SINGLE_SUCCESSOR_YEAR_SPEC = ChainSpec(
-    # followed by -> from album -> performer -> label -> founder -> born -> capital of -> inception
-    relations=("P156", "P13602", "P175", "P264", "P112", "P19", "P1376", "P571"),
-    node_names=(
-        "single", "successor", "album", "performer", "label", "founder", "birthplace", "state",
-        "year",
-    ),
-    question_tmpl=(
-        "In what year was the state founded that the birthplace of the founder of the record label "
-        "of the performer of the album that the single following {single} is taken from is the "
-        "capital of?"
-    ),
-    sub_q_tmpls=(
-        "What single comes immediately after {single}?",
-        "What album or EP is the single {successor} taken from?",
-        "Who performs {album}?",
-        "What record label is {performer} signed to?",
-        "Who founded {label}?",
-        "Where was {founder} born?",
-        "What is {birthplace} the capital of?",
-        "In what year was {state} founded?",
-    ),
-    prefix_q_tmpls=(
-        "What album or EP is the single following {single} taken from?",
-        "Who performs the album that the single following {single} is taken from?",
-        "What record label is the performer signed to of the album that the single following "
-        "{single} is taken from?",
-        "Who founded the record label of the performer of the album that the single following "
-        "{single} is taken from?",
-        "Where was the founder born of the record label of the performer of the album that the "
-        "single following {single} is taken from?",
-        "What state is the birthplace the capital of, of the founder of the record label of the "
-        "performer of the album that the single following {single} is taken from?",
-    ),
-    reasoning_type="8hop_template",
-    terminal_literal=True,
-)
-
-
-
-# 20 non-familial 8/10/11-hop specs added 2026-09-06 from metapath-mined candidates, screened by
-# pv_geomean head/tail split (candidate_tail_results_deep.jsonl): dynamic_range >= 100x and
-# n_items >= 500, i.e. genuinely Zipfian pools, not the shallow/concentrated hub rejects. The
-# handful whose question chains an office-yielding hop into another (P1308/P1906/P1313) keep the
-# doubled "office of the office of" wording verbatim, matching the phrasing already rendered
-# into their built items.jsonl -- see CLAUDE.md's PHRASINGS note for the general fix.
-ENTITY_WATERCOURSE_COUNTRY_ARMS_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_HOLDER_SPEC = ChainSpec(
-    relations=(
-        'P403',
-        'P17',
-        'P237',
-        'P1001',
-        'P35',
-        'P27',
-        'P1313',
-        'P1308',
-    ),
-    node_names=(
-        'entity',
-        'watercourse',
-        'country',
-        'arms',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'government',
-        'holder',
-    ),
-    question_tmpl='Who holds the office of the office of the head of government of the country of '
-                  'citizenship of the head of state of the jurisdiction that the coat of arms of '
-                  'the country that the mouth of {entity} is in applies to?',
-    sub_q_tmpls=(
-        'What body of water does {entity} flow into?',
-        'What country is {watercourse} in?',
-        'What is the coat of arms of {country}?',
-        'What jurisdiction does {arms} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'What office does the head of government of {citizenship} hold?',
-        'Who holds the office of {government}?',
-    ),
-    prefix_q_tmpls=(
-        'What country is the mouth of {entity} in?',
-        'What is the coat of arms of the country that the mouth of {entity} is in?',
-        'What jurisdiction does the coat of arms of the country that the mouth of {entity} is in '
-        'apply to?',
-        'Who is the head of state of the jurisdiction that the coat of arms of the country that '
-        'the mouth of {entity} is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'coat of arms of the country that the mouth of {entity} is in applies to?',
-        'What office does the head of government of the country of citizenship of the head of '
-        'state of the jurisdiction that the coat of arms of the country that the mouth of '
-        '{entity} is in applies to hold?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q355304',),
-    sitelink_nodes=(0, 8),
-)
-
-COMPOSITION_PERFORMER_LABEL_FOUNDER_BIRTH_ENTITY_CAPITAL_ENTITY2_ENTITY22_SPEC = ChainSpec(
-    relations=(
-        'P175',
-        'P264',
-        'P112',
-        'P19',
-        'P131',
-        'P36',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'composition',
-        'performer',
-        'label',
-        'founder',
-        'birth',
-        'entity',
-        'capital',
-        'entity2',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the area containing the capital of the area '
-                  'containing the birthplace of the founder of the label of the performer of '
-                  '{composition} located in?',
-    sub_q_tmpls=(
-        'Who performed {composition}?',
-        'What record label released {performer}?',
-        'Who founded {label}?',
-        'Where was {founder} born?',
-        'What administrative area is {birth} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital} located in?',
-        'What administrative area is {entity2} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What record label released the performer of {composition}?',
-        'Who founded the label of the performer of {composition}?',
-        'Where was the founder of the label of the performer of {composition} born?',
-        'What administrative area is the birthplace of the founder of the label of the performer '
-        'of {composition} located in?',
-        'What is the capital of the area containing the birthplace of the founder of the label of '
-        'the performer of {composition}?',
-        'What administrative area is the capital of the area containing the birthplace of the '
-        'founder of the label of the performer of {composition} located in?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q105543609',),
-    sitelink_nodes=(0, 8),
-)
-
-DOCUMENT_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_STATE2_HOLDER_BIRTH_ENTITY_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P163',
-        'P1001',
-        'P35',
-        'P27',
-        'P1906',
-        'P1308',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'document',
-        'country',
-        'flag',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'state2',
-        'holder',
-        'birth',
-        'entity',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the holder '
-                  'of the office of the office of the head of state of the country of citizenship '
-                  'of the head of state of the jurisdiction that the flag of the country that '
-                  '{document} is in applies to located in?',
-    sub_q_tmpls=(
-        'What country is {document} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'What office does the head of state of {citizenship} hold?',
-        'Who holds the office of {state2}?',
-        'Where was {holder} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the flag of the country that {document} is in?',
-        'What jurisdiction does the flag of the country that {document} is in apply to?',
-        'Who is the head of state of the jurisdiction that the flag of the country that '
-        '{document} is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'flag of the country that {document} is in applies to?',
-        'What office does the head of state of the country of citizenship of the head of state of '
-        'the jurisdiction that the flag of the country that {document} is in applies to hold?',
-        'Who holds the office of the office of the head of state of the country of citizenship of '
-        'the head of state of the jurisdiction that the flag of the country that {document} is in '
-        'applies to?',
-        'Where was the holder of the office of the office of the head of state of the country of '
-        'citizenship of the head of state of the jurisdiction that the flag of the country that '
-        '{document} is in applies to born?',
-        'What administrative area is the birthplace of the holder of the office of the office of '
-        'the head of state of the country of citizenship of the head of state of the jurisdiction '
-        'that the flag of the country that {document} is in applies to located in?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q49848',),
-    sitelink_nodes=(0, 10),
-)
-
-MOUNTAIN_RANGE_ENTITY_CAPITAL_ENTITY2_ENTITY22_BODY_JURISDICTION_GOVERNMENT_SPEC = ChainSpec(
-    relations=(
-        'P4552',
-        'P131',
-        'P36',
-        'P131',
-        'P131',
-        'P194',
-        'P1001',
-        'P6',
-    ),
-    node_names=(
-        'mountain',
-        'range',
-        'entity',
-        'capital',
-        'entity2',
-        'entity22',
-        'body',
-        'jurisdiction',
-        'government',
-    ),
-    question_tmpl='Who is the head of government of the jurisdiction that the legislative body of '
-                  'the area containing the area containing the capital of the area containing the '
-                  'mountain range of {mountain} applies to?',
-    sub_q_tmpls=(
-        'What is the mountain range of {mountain}?',
-        'What administrative area is {range} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital} located in?',
-        'What administrative area is {entity2} located in?',
-        'What is the legislative body of {entity22}?',
-        'What jurisdiction does {body} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-    ),
-    prefix_q_tmpls=(
-        'What administrative area is the mountain range of {mountain} located in?',
-        'What is the capital of the area containing the mountain range of {mountain}?',
-        'What administrative area is the capital of the area containing the mountain range of '
-        '{mountain} located in?',
-        'What administrative area is the area containing the capital of the area containing the '
-        'mountain range of {mountain} located in?',
-        'What is the legislative body of the area containing the area containing the capital of '
-        'the area containing the mountain range of {mountain}?',
-        'What jurisdiction does the legislative body of the area containing the area containing '
-        'the capital of the area containing the mountain range of {mountain} apply to?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q8502',),
-    sitelink_nodes=(0, 8),
-)
-
-DOCUMENT_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_STATE2_HOLDER_BIRTH_ENTITY_ENTITY2_GOVERNMENT_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P163',
-        'P1001',
-        'P35',
-        'P27',
-        'P1906',
-        'P1308',
-        'P19',
-        'P131',
-        'P131',
-        'P6',
-    ),
-    node_names=(
-        'document',
-        'country',
-        'flag',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'state2',
-        'holder',
-        'birth',
-        'entity',
-        'entity2',
-        'government',
-    ),
-    question_tmpl='Who is the head of government of the area containing the area containing the '
-                  'birthplace of the holder of the office of the office of the head of state of '
-                  'the country of citizenship of the head of state of the jurisdiction that the '
-                  'flag of the country that {document} is in applies to?',
-    sub_q_tmpls=(
-        'What country is {document} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'What office does the head of state of {citizenship} hold?',
-        'Who holds the office of {state2}?',
-        'Where was {holder} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-        'Who is the head of government of {entity2}?',
-    ),
-    prefix_q_tmpls=(
-        'What is the flag of the country that {document} is in?',
-        'What jurisdiction does the flag of the country that {document} is in apply to?',
-        'Who is the head of state of the jurisdiction that the flag of the country that '
-        '{document} is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'flag of the country that {document} is in applies to?',
-        'What office does the head of state of the country of citizenship of the head of state of '
-        'the jurisdiction that the flag of the country that {document} is in applies to hold?',
-        'Who holds the office of the office of the head of state of the country of citizenship of '
-        'the head of state of the jurisdiction that the flag of the country that {document} is in '
-        'applies to?',
-        'Where was the holder of the office of the office of the head of state of the country of '
-        'citizenship of the head of state of the jurisdiction that the flag of the country that '
-        '{document} is in applies to born?',
-        'What administrative area is the birthplace of the holder of the office of the office of '
-        'the head of state of the country of citizenship of the head of state of the jurisdiction '
-        'that the flag of the country that {document} is in applies to located in?',
-        'What administrative area is the area containing the birthplace of the holder of the '
-        'office of the office of the head of state of the country of citizenship of the head of '
-        'state of the jurisdiction that the flag of the country that {document} is in applies to '
-        'located in?',
-    ),
-    reasoning_type='11hop_template',
-    head_type_include=('Q49848',),
-    sitelink_nodes=(0, 11),
-)
-
-SCHOOL_ENTITY_BODY_COUNTRY_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_SPEC = ChainSpec(
-    relations=(
-        'P131',
-        'P190',
-        'P17',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-    ),
-    node_names=(
-        'school',
-        'entity',
-        'body',
-        'country',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-    ),
-    question_tmpl='Who is the head of state of the country of citizenship of the head of '
-                  'government of the jurisdiction that the flag of the country that the twin town '
-                  'of the area containing {school} is in applies to?',
-    sub_q_tmpls=(
-        'What administrative area is {school} located in?',
-        'What town is twinned with {entity}?',
-        'What country is {body} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-    ),
-    prefix_q_tmpls=(
-        'What town is twinned with the area containing {school}?',
-        'What country is the twin town of the area containing {school} in?',
-        'What is the flag of the country that the twin town of the area containing {school} is in?',
-        'What jurisdiction does the flag of the country that the twin town of the area containing '
-        '{school} is in apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the country that the '
-        'twin town of the area containing {school} is in applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the country that the twin town of the area containing {school} is in applies '
-        'to?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q1080794',),
-    sitelink_nodes=(0, 8),
-)
-
-COLLECTION_COUNTRY_GOVERNMENT_HOLDER_PARTY_CHAIRPERSON_BIRTH_ENTITY_CAPITAL_ENTITY2_ENTITY22_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P1313',
-        'P1308',
-        'P102',
-        'P488',
-        'P19',
-        'P131',
-        'P36',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'collection',
-        'country',
-        'government',
-        'holder',
-        'party',
-        'chairperson',
-        'birth',
-        'entity',
-        'capital',
-        'entity2',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the area containing the capital of the area '
-                  'containing the birthplace of the chairperson of the political party of the '
-                  'holder of the office of the office of the head of government of the country '
-                  'that {collection} is in located in?',
-    sub_q_tmpls=(
-        'What country is {collection} in?',
-        'What office does the head of government of {country} hold?',
-        'Who holds the office of {government}?',
-        'What political party does {holder} belong to?',
-        'Who is the chairperson of {party}?',
-        'Where was {chairperson} born?',
-        'What administrative area is {birth} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital} located in?',
-        'What administrative area is {entity2} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What office does the head of government of the country that {collection} is in hold?',
-        'Who holds the office of the office of the head of government of the country that '
-        '{collection} is in?',
-        'What political party does the holder of the office of the office of the head of '
-        'government of the country that {collection} is in belong to?',
-        'Who is the chairperson of the political party of the holder of the office of the office '
-        'of the head of government of the country that {collection} is in?',
-        'Where was the chairperson of the political party of the holder of the office of the '
-        'office of the head of government of the country that {collection} is in born?',
-        'What administrative area is the birthplace of the chairperson of the political party of '
-        'the holder of the office of the office of the head of government of the country that '
-        '{collection} is in located in?',
-        'What is the capital of the area containing the birthplace of the chairperson of the '
-        'political party of the holder of the office of the office of the head of government of '
-        'the country that {collection} is in?',
-        'What administrative area is the capital of the area containing the birthplace of the '
-        'chairperson of the political party of the holder of the office of the office of the head '
-        'of government of the country that {collection} is in located in?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q2668072',),
-    sitelink_nodes=(0, 10),
-)
-
-ENTITY_WATER_COUNTRY_FLAG_JURISDICTION_ANTHEM_LYRICIST_BIRTH_ENTITY2_CAPITAL_ENTITY22_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P206',
-        'P17',
-        'P163',
-        'P1001',
-        'P85',
-        'P676',
-        'P19',
-        'P131',
-        'P36',
-        'P131',
-    ),
-    node_names=(
-        'entity',
-        'water',
-        'country',
-        'flag',
-        'jurisdiction',
-        'anthem',
-        'lyricist',
-        'birth',
-        'entity2',
-        'capital',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the capital of the area containing the birthplace '
-                  'of the lyricist of the anthem of the jurisdiction that the flag of the country '
-                  'that the body of water that {entity} is on is in applies to located in?',
-    sub_q_tmpls=(
-        'What body of water is {entity} located on?',
-        'What country is {water} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'What is the anthem of {jurisdiction}?',
-        'Who wrote the lyrics for {anthem}?',
-        'Where was {lyricist} born?',
-        'What administrative area is {birth} located in?',
-        'What is the capital of {entity2}?',
-        'What administrative area is {capital} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country is the body of water that {entity} is on in?',
-        'What is the flag of the country that the body of water that {entity} is on is in?',
-        'What jurisdiction does the flag of the country that the body of water that {entity} is '
-        'on is in apply to?',
-        'What is the anthem of the jurisdiction that the flag of the country that the body of '
-        'water that {entity} is on is in applies to?',
-        'Who wrote the lyrics for the anthem of the jurisdiction that the flag of the country '
-        'that the body of water that {entity} is on is in applies to?',
-        'Where was the lyricist of the anthem of the jurisdiction that the flag of the country '
-        'that the body of water that {entity} is on is in applies to born?',
-        'What administrative area is the birthplace of the lyricist of the anthem of the '
-        'jurisdiction that the flag of the country that the body of water that {entity} is on is '
-        'in applies to located in?',
-        'What is the capital of the area containing the birthplace of the lyricist of the anthem '
-        'of the jurisdiction that the flag of the country that the body of water that {entity} is '
-        'on is in applies to?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q23442',),
-    sitelink_nodes=(0, 10),
-)
-
-ENTITY_WATER_COUNTRY_GOVERNMENT_JURISDICTION_GOVERNMENT2_CITIZENSHIP_STATE_HOLDER_BIRTH_ENTITY2_ENTITY22_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P206',
-        'P17',
-        'P1313',
-        'P1001',
-        'P6',
-        'P27',
-        'P1906',
-        'P1308',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'entity',
-        'water',
-        'country',
-        'government',
-        'jurisdiction',
-        'government2',
-        'citizenship',
-        'state',
-        'holder',
-        'birth',
-        'entity2',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the holder '
-                  'of the office of the office of the head of state of the country of citizenship '
-                  'of the head of government of the jurisdiction that the office of the head of '
-                  'government of the country that the body of water that {entity} is on is in '
-                  'applies to located in?',
-    sub_q_tmpls=(
-        'What body of water is {entity} located on?',
-        'What country is {water} in?',
-        'What office does the head of government of {country} hold?',
-        'What jurisdiction does {government} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government2}?',
-        'What office does the head of state of {citizenship} hold?',
-        'Who holds the office of {state}?',
-        'Where was {holder} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity2} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country is the body of water that {entity} is on in?',
-        'What office does the head of government of the country that the body of water that '
-        '{entity} is on is in hold?',
-        'What jurisdiction does the office of the head of government of the country that the body '
-        'of water that {entity} is on is in apply to?',
-        'Who is the head of government of the jurisdiction that the office of the head of '
-        'government of the country that the body of water that {entity} is on is in applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the office of the head of government of the country that the body of water that {entity} '
-        'is on is in applies to?',
-        'What office does the head of state of the country of citizenship of the head of '
-        'government of the jurisdiction that the office of the head of government of the country '
-        'that the body of water that {entity} is on is in applies to hold?',
-        'Who holds the office of the office of the head of state of the country of citizenship of '
-        'the head of government of the jurisdiction that the office of the head of government of '
-        'the country that the body of water that {entity} is on is in applies to?',
-        'Where was the holder of the office of the office of the head of state of the country of '
-        'citizenship of the head of government of the jurisdiction that the office of the head of '
-        'government of the country that the body of water that {entity} is on is in applies to '
-        'born?',
-        'What administrative area is the birthplace of the holder of the office of the office of '
-        'the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the office of the head of government of the country that the body of '
-        'water that {entity} is on is in applies to located in?',
-    ),
-    reasoning_type='11hop_template',
-    head_type_include=('Q23442',),
-    sitelink_nodes=(0, 11),
-)
-
-FILM_DIRECTOR_BIRTH_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_DOMAIN_SPEC = ChainSpec(
-    relations=(
-        'P57',
-        'P19',
-        'P131',
-        'P131',
-        'P36',
-        'P206',
-        'P17',
-        'P163',
-        'P1001',
-        'P78',
-    ),
-    node_names=(
-        'film',
-        'director',
-        'birth',
-        'entity',
-        'entity2',
-        'capital',
-        'water',
-        'country',
-        'flag',
-        'jurisdiction',
-        'domain',
-    ),
-    question_tmpl='What is the top-level Internet domain of the jurisdiction that the flag of the '
-                  'country that the body of water that the capital of the area containing the '
-                  'area containing the birthplace of the director of {film} is on is in applies '
-                  'to?',
-    sub_q_tmpls=(
-        'Who directed {film}?',
-        'Where was {director} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What body of water is {capital} located on?',
-        'What country is {water} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'What is the top-level Internet domain of {jurisdiction}?',
-    ),
-    prefix_q_tmpls=(
-        'Where was the director of {film} born?',
-        'What administrative area is the birthplace of the director of {film} located in?',
-        'What administrative area is the area containing the birthplace of the director of {film} '
-        'located in?',
-        'What is the capital of the area containing the area containing the birthplace of the '
-        'director of {film}?',
-        'What body of water is the capital of the area containing the area containing the '
-        'birthplace of the director of {film} located on?',
-        'What country is the body of water that the capital of the area containing the area '
-        'containing the birthplace of the director of {film} is on in?',
-        'What is the flag of the country that the body of water that the capital of the area '
-        'containing the area containing the birthplace of the director of {film} is on is in?',
-        'What jurisdiction does the flag of the country that the body of water that the capital '
-        'of the area containing the area containing the birthplace of the director of {film} is '
-        'on is in apply to?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q11424',),
-    sitelink_nodes=(0, 10),
-)
 
 BUSINESS_LOCATION_ENTITY_ENTITY2_GOVERNMENT_EDUCATED_ENTITY22_CAPITAL_COUNTRY_SPEC = ChainSpec(
     relations=(
@@ -1414,304 +658,6 @@ BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_POINT_COUNTRY2_STATE_SPEC = ChainS
     sitelink_nodes=(0, 8),
 )
 
-WORK_ORIGIN_BORDER_CAPITAL_COUNTRY_FLAG_JURISDICTION_GOVERNMENT_PARTY_SPEC = ChainSpec(
-    relations=(
-        'P495',
-        'P47',
-        'P36',
-        'P17',
-        'P163',
-        'P1001',
-        'P6',
-        'P102',
-    ),
-    node_names=(
-        'work',
-        'origin',
-        'border',
-        'capital',
-        'country',
-        'flag',
-        'jurisdiction',
-        'government',
-        'party',
-    ),
-    question_tmpl='What political party does the head of government of the jurisdiction that the '
-                  'flag of the country that the capital of the country bordering the country of '
-                  'origin of {work} is in applies to belong to?',
-    sub_q_tmpls=(
-        'What country is {work} from?',
-        'What country does {origin} border?',
-        'What is the capital of {border}?',
-        'What country is {capital} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What political party does {government} belong to?',
-    ),
-    prefix_q_tmpls=(
-        'What country does the country of origin of {work} border?',
-        'What is the capital of the country bordering the country of origin of {work}?',
-        'What country is the capital of the country bordering the country of origin of {work} in?',
-        'What is the flag of the country that the capital of the country bordering the country of '
-        'origin of {work} is in?',
-        'What jurisdiction does the flag of the country that the capital of the country bordering '
-        'the country of origin of {work} is in apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the country that the '
-        'capital of the country bordering the country of origin of {work} is in applies to?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q47461344',),
-    sitelink_nodes=(0, 8),
-)
-
-ASTEROID_DISCOVERY_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_GOVERNMENT_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P65',
-        'P131',
-        'P131',
-        'P36',
-        'P206',
-        'P17',
-        'P1313',
-        'P1001',
-        'P35',
-        'P27',
-        'P6',
-    ),
-    node_names=(
-        'asteroid',
-        'discovery',
-        'entity',
-        'entity2',
-        'capital',
-        'water',
-        'country',
-        'government',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'government2',
-    ),
-    question_tmpl='Who is the head of government of the country of citizenship of the head of '
-                  'state of the jurisdiction that the office of the head of government of the '
-                  'country that the body of water that the capital of the area containing the '
-                  'area containing the site where {asteroid} was discovered is on is in applies '
-                  'to?',
-    sub_q_tmpls=(
-        'Where was {asteroid} discovered?',
-        'What administrative area is {discovery} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What body of water is {capital} located on?',
-        'What country is {water} in?',
-        'What office does the head of government of {country} hold?',
-        'What jurisdiction does {government} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'Who is the head of government of {citizenship}?',
-    ),
-    prefix_q_tmpls=(
-        'What administrative area is the site where {asteroid} was discovered located in?',
-        'What administrative area is the area containing the site where {asteroid} was discovered '
-        'located in?',
-        'What is the capital of the area containing the area containing the site where {asteroid} '
-        'was discovered?',
-        'What body of water is the capital of the area containing the area containing the site '
-        'where {asteroid} was discovered located on?',
-        'What country is the body of water that the capital of the area containing the area '
-        'containing the site where {asteroid} was discovered is on in?',
-        'What office does the head of government of the country that the body of water that the '
-        'capital of the area containing the area containing the site where {asteroid} was '
-        'discovered is on is in hold?',
-        'What jurisdiction does the office of the head of government of the country that the body '
-        'of water that the capital of the area containing the area containing the site where '
-        '{asteroid} was discovered is on is in apply to?',
-        'Who is the head of state of the jurisdiction that the office of the head of government '
-        'of the country that the body of water that the capital of the area containing the area '
-        'containing the site where {asteroid} was discovered is on is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'office of the head of government of the country that the body of water that the capital '
-        'of the area containing the area containing the site where {asteroid} was discovered is '
-        'on is in applies to?',
-    ),
-    reasoning_type='11hop_template',
-    head_type_include=('Q3863',),
-    sitelink_nodes=(0, 11),
-)
-
-NAME_NAME2_BODY_COUNTRY_STATE_HELD_JURISDICTION_GOVERNMENT_HOLDER_CITIZENSHIP_DOMAIN_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P407',
-        'P1018',
-        'P17',
-        'P35',
-        'P39',
-        'P1001',
-        'P1313',
-        'P1308',
-        'P27',
-        'P78',
-    ),
-    node_names=(
-        'name',
-        'name2',
-        'body',
-        'country',
-        'state',
-        'held',
-        'jurisdiction',
-        'government',
-        'holder',
-        'citizenship',
-        'domain',
-    ),
-    question_tmpl='What is the top-level Internet domain of the country of citizenship of the '
-                  'holder of the office of the office of the head of government of the '
-                  'jurisdiction that the position held by the head of state of the country that '
-                  'the regulatory body of the language of {name} is in applies to?',
-    sub_q_tmpls=(
-        'What language is {name} written in?',
-        'What is the regulatory body of {name2}?',
-        'What country is {body} in?',
-        'Who is the head of state of {country}?',
-        'What position does {state} hold?',
-        'What jurisdiction does {held} apply to?',
-        'What office does the head of government of {jurisdiction} hold?',
-        'Who holds the office of {government}?',
-        'What is the country of citizenship of {holder}?',
-        'What is the top-level Internet domain of {citizenship}?',
-    ),
-    prefix_q_tmpls=(
-        'What is the regulatory body of the language of {name}?',
-        'What country is the regulatory body of the language of {name} in?',
-        'Who is the head of state of the country that the regulatory body of the language of '
-        '{name} is in?',
-        'What position does the head of state of the country that the regulatory body of the '
-        'language of {name} is in hold?',
-        'What jurisdiction does the position held by the head of state of the country that the '
-        'regulatory body of the language of {name} is in apply to?',
-        'What office does the head of government of the jurisdiction that the position held by '
-        'the head of state of the country that the regulatory body of the language of {name} is '
-        'in applies to hold?',
-        'Who holds the office of the office of the head of government of the jurisdiction that '
-        'the position held by the head of state of the country that the regulatory body of the '
-        'language of {name} is in applies to?',
-        'What is the country of citizenship of the holder of the office of the office of the head '
-        'of government of the jurisdiction that the position held by the head of state of the '
-        'country that the regulatory body of the language of {name} is in applies to?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q101352',),
-    sitelink_nodes=(0, 10),
-)
-
-SEASON_COUNTRY_FLAG_JURISDICTION_WIKIPROJECT_SUBJECT_REPLACES_CAPITAL_GOVERNMENT_SPEC = ChainSpec(
-    relations=(
-        'P17',
-        'P163',
-        'P1001',
-        'P6104',
-        'P921',
-        'P1365',
-        'P36',
-        'P6',
-    ),
-    node_names=(
-        'season',
-        'country',
-        'flag',
-        'jurisdiction',
-        'wikiproject',
-        'subject',
-        'replaces',
-        'capital',
-        'government',
-    ),
-    question_tmpl='Who is the head of government of the capital of the entity that the main '
-                  'subject of the maintained by WikiProject of the jurisdiction that the flag of '
-                  'the country that {season} is in applies to replaced?',
-    sub_q_tmpls=(
-        'What country is {season} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'What is the maintained by WikiProject of {jurisdiction}?',
-        'What is the main subject of {wikiproject}?',
-        'What did {subject} replace?',
-        'What is the capital of {replaces}?',
-        'Who is the head of government of {capital}?',
-    ),
-    prefix_q_tmpls=(
-        'What is the flag of the country that {season} is in?',
-        'What jurisdiction does the flag of the country that {season} is in apply to?',
-        'What is the maintained by WikiProject of the jurisdiction that the flag of the country '
-        'that {season} is in applies to?',
-        'What is the main subject of the maintained by WikiProject of the jurisdiction that the '
-        'flag of the country that {season} is in applies to?',
-        'What did the main subject of the maintained by WikiProject of the jurisdiction that the '
-        'flag of the country that {season} is in applies to replace?',
-        'What is the capital of the entity that the main subject of the maintained by WikiProject '
-        'of the jurisdiction that the flag of the country that {season} is in applies to '
-        'replaced?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q27020041',),
-    sitelink_nodes=(0, 8),
-)
-
-HUMAN_CITIZENSHIP_COUNTRY_GOVERNMENT_EDUCATED_ENTITY_ENTITY2_CAPITAL_ENTITY22_SPEC = ChainSpec(
-    relations=(
-        'P27',
-        'P17',
-        'P6',
-        'P69',
-        'P131',
-        'P131',
-        'P36',
-        'P131',
-    ),
-    node_names=(
-        'human',
-        'citizenship',
-        'country',
-        'government',
-        'educated',
-        'entity',
-        'entity2',
-        'capital',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the capital of the area containing the area '
-                  'containing the school that the head of government of the country that the '
-                  'country of citizenship of {human} is in attended located in?',
-    sub_q_tmpls=(
-        'What is the country of citizenship of {human}?',
-        'What country is {citizenship} in?',
-        'Who is the head of government of {country}?',
-        'Where did {government} study?',
-        'What administrative area is {educated} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What administrative area is {capital} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country is the country of citizenship of {human} in?',
-        'Who is the head of government of the country that the country of citizenship of {human} '
-        'is in?',
-        'Where did the head of government of the country that the country of citizenship of '
-        '{human} is in study?',
-        'What administrative area is the school that the head of government of the country that '
-        'the country of citizenship of {human} is in attended located in?',
-        'What administrative area is the area containing the school that the head of government '
-        'of the country that the country of citizenship of {human} is in attended located in?',
-        'What is the capital of the area containing the area containing the school that the head '
-        'of government of the country that the country of citizenship of {human} is in attended?',
-    ),
-    reasoning_type='8hop_template',
-    head_type_include=('Q5',),
-    sitelink_nodes=(0, 8),
-)
-
 ASTEROID_DISCOVERY_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_GOVERNMENT_HOLDER_SPEC = ChainSpec(
     relations=(
         'P65',
@@ -1766,1244 +712,6 @@ ASTEROID_DISCOVERY_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_GOVERNMENT_HOLDER_SPEC =
     sitelink_nodes=(0, 8),
 )
 
-ENTITY_WATERCOURSE_COUNTRY_ARMS_JURISDICTION_GOVERNMENT_CITIZENSHIP_POINT_ENTITY2_ENTITY22_CAPITAL_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P403',
-        'P17',
-        'P237',
-        'P1001',
-        'P6',
-        'P27',
-        'P610',
-        'P131',
-        'P131',
-        'P36',
-    ),
-    node_names=(
-        'entity',
-        'watercourse',
-        'country',
-        'arms',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'point',
-        'entity2',
-        'entity22',
-        'capital',
-    ),
-    question_tmpl='What is the capital of the area containing the area containing the highest '
-                  'point of the country of citizenship of the head of government of the '
-                  'jurisdiction that the coat of arms of the country that the mouth of {entity} '
-                  'is in applies to?',
-    sub_q_tmpls=(
-        'What body of water does {entity} flow into?',
-        'What country is {watercourse} in?',
-        'What is the coat of arms of {country}?',
-        'What jurisdiction does {arms} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'What is the highest point of {citizenship}?',
-        'What administrative area is {point} located in?',
-        'What administrative area is {entity2} located in?',
-        'What is the capital of {entity22}?',
-    ),
-    prefix_q_tmpls=(
-        'What country is the mouth of {entity} in?',
-        'What is the coat of arms of the country that the mouth of {entity} is in?',
-        'What jurisdiction does the coat of arms of the country that the mouth of {entity} is in '
-        'apply to?',
-        'Who is the head of government of the jurisdiction that the coat of arms of the country '
-        'that the mouth of {entity} is in applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the coat of arms of the country that the mouth of {entity} is in applies to?',
-        'What is the highest point of the country of citizenship of the head of government of the '
-        'jurisdiction that the coat of arms of the country that the mouth of {entity} is in '
-        'applies to?',
-        'What administrative area is the highest point of the country of citizenship of the head '
-        'of government of the jurisdiction that the coat of arms of the country that the mouth of '
-        '{entity} is in applies to located in?',
-        'What administrative area is the area containing the highest point of the country of '
-        'citizenship of the head of government of the jurisdiction that the coat of arms of the '
-        'country that the mouth of {entity} is in applies to located in?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q355304',),
-    sitelink_nodes=(0, 10),
-)
-
-BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_BODY_COUNTRY2_DOMAIN_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P131',
-        'P131',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P194',
-        'P17',
-        'P78',
-    ),
-    node_names=(
-        'building',
-        'entity',
-        'entity2',
-        'capital',
-        'water',
-        'country',
-        'flag',
-        'jurisdiction',
-        'body',
-        'country2',
-        'domain',
-    ),
-    question_tmpl='What is the top-level Internet domain of the country that the legislative body '
-                  'of the jurisdiction that the flag of the basin country of the body of water '
-                  'that the capital of the area containing the area containing {building} is on '
-                  'applies to is in?',
-    sub_q_tmpls=(
-        'What administrative area is {building} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'What is the legislative body of {jurisdiction}?',
-        'What country is {body} in?',
-        'What is the top-level Internet domain of {country2}?',
-    ),
-    prefix_q_tmpls=(
-        'What administrative area is the area containing {building} located in?',
-        'What is the capital of the area containing the area containing {building}?',
-        'What body of water is the capital of the area containing the area containing {building} '
-        'located on?',
-        'What country is the drainage basin of the body of water that the capital of the area '
-        'containing the area containing {building} is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the area '
-        'containing the area containing {building} is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the area containing the area containing {building} is on apply to?',
-        'What is the legislative body of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the area containing the area containing {building} '
-        'is on applies to?',
-        'What country is the legislative body of the jurisdiction that the flag of the basin '
-        'country of the body of water that the capital of the area containing the area containing '
-        '{building} is on applies to in?',
-    ),
-    reasoning_type='10hop_template',
-    head_type_include=('Q16970',),
-    sitelink_nodes=(0, 10),
-)
-
-# 14 non-familial 12-hop specs added 2026-09-06 from metapath-mined candidates, screened by
-# pv_geomean head/tail split (candidate_tail_results_12hop.jsonl): dynamic_range >= 100x and
-# n_items >= 500. node_names were realigned to the already-built pool's directory name where
-# metapath.class_labels() had drifted since build time (job 18564 was still writing to it).
-HUMAN_BIRTH_CAPITAL_ENTITY_CAPITAL2_ENTITY2_BODY_COUNTRY_GOVERNMENT_HOLDER_CITIZENSHIP_FLAG_JURISDICTION_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P19',
-        'P1376',
-        'P131',
-        'P36',
-        'P131',
-        'P190',
-        'P17',
-        'P1313',
-        'P1308',
-        'P27',
-        'P163',
-        'P1001',
-    ),
-    node_names=(
-        'human',
-        'birth',
-        'capital',
-        'entity',
-        'capital2',
-        'entity2',
-        'body',
-        'country',
-        'government',
-        'holder',
-        'citizenship',
-        'flag',
-        'jurisdiction',
-    ),
-    question_tmpl='What jurisdiction does the flag of the country of citizenship of the holder of '
-                  'the office of the office of the head of government of the country that the '
-                  'twin town of the area containing the capital of the area containing the place '
-                  'that the birthplace of {human} is the capital of is in apply to?',
-    sub_q_tmpls=(
-        'Where was {human} born?',
-        'What is {birth} the capital of?',
-        'What administrative area is {capital} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital2} located in?',
-        'What town is twinned with {entity2}?',
-        'What country is {body} in?',
-        'What office does the head of government of {country} hold?',
-        'Who holds the office of {government}?',
-        'What is the country of citizenship of {holder}?',
-        'What is the flag of {citizenship}?',
-        'What jurisdiction does {flag} apply to?',
-    ),
-    prefix_q_tmpls=(
-        'What is the birthplace of {human} the capital of?',
-        'What administrative area is the place that the birthplace of {human} is the capital of '
-        'located in?',
-        'What is the capital of the area containing the place that the birthplace of {human} is '
-        'the capital of?',
-        'What administrative area is the capital of the area containing the place that the '
-        'birthplace of {human} is the capital of located in?',
-        'What town is twinned with the area containing the capital of the area containing the '
-        'place that the birthplace of {human} is the capital of?',
-        'What country is the twin town of the area containing the capital of the area containing '
-        'the place that the birthplace of {human} is the capital of in?',
-        'What office does the head of government of the country that the twin town of the area '
-        'containing the capital of the area containing the place that the birthplace of {human} '
-        'is the capital of is in hold?',
-        'Who holds the office of the office of the head of government of the country that the '
-        'twin town of the area containing the capital of the area containing the place that the '
-        'birthplace of {human} is the capital of is in?',
-        'What is the country of citizenship of the holder of the office of the office of the head '
-        'of government of the country that the twin town of the area containing the capital of '
-        'the area containing the place that the birthplace of {human} is the capital of is in?',
-        'What is the flag of the country of citizenship of the holder of the office of the office '
-        'of the head of government of the country that the twin town of the area containing the '
-        'capital of the area containing the place that the birthplace of {human} is the capital '
-        'of is in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q5',),
-    sitelink_nodes=(0, 12),
-)
-
-FILM_DIRECTOR_BIRTH_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P57',
-        'P19',
-        'P131',
-        'P131',
-        'P36',
-        'P206',
-        'P17',
-        'P163',
-        'P1001',
-        'P35',
-        'P27',
-        'P6',
-    ),
-    node_names=(
-        'film',
-        'director',
-        'birth',
-        'entity',
-        'entity2',
-        'capital',
-        'water',
-        'country',
-        'flag',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'government',
-    ),
-    question_tmpl='Who is the head of government of the country of citizenship of the head of '
-                  'state of the jurisdiction that the flag of the country that the body of water '
-                  'that the capital of the area containing the area containing the birthplace of '
-                  'the director of {film} is on is in applies to?',
-    sub_q_tmpls=(
-        'Who directed {film}?',
-        'Where was {director} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What body of water is {capital} located on?',
-        'What country is {water} in?',
-        'What is the flag of {country}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'Who is the head of government of {citizenship}?',
-    ),
-    prefix_q_tmpls=(
-        'Where was the director of {film} born?',
-        'What administrative area is the birthplace of the director of {film} located in?',
-        'What administrative area is the area containing the birthplace of the director of {film} '
-        'located in?',
-        'What is the capital of the area containing the area containing the birthplace of the '
-        'director of {film}?',
-        'What body of water is the capital of the area containing the area containing the '
-        'birthplace of the director of {film} located on?',
-        'What country is the body of water that the capital of the area containing the area '
-        'containing the birthplace of the director of {film} is on in?',
-        'What is the flag of the country that the body of water that the capital of the area '
-        'containing the area containing the birthplace of the director of {film} is on is in?',
-        'What jurisdiction does the flag of the country that the body of water that the capital '
-        'of the area containing the area containing the birthplace of the director of {film} is '
-        'on is in apply to?',
-        'Who is the head of state of the jurisdiction that the flag of the country that the body '
-        'of water that the capital of the area containing the area containing the birthplace of '
-        'the director of {film} is on is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'flag of the country that the body of water that the capital of the area containing the '
-        'area containing the birthplace of the director of {film} is on is in applies to?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q11424',),
-    sitelink_nodes=(0, 12),
-)
-
-ORGANIZATION_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_ANTHEM_LYRICIST_DEATH_ENTITY_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P85',
-        'P676',
-        'P20',
-        'P131',
-    ),
-    node_names=(
-        'organization',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'anthem',
-        'lyricist',
-        'death',
-        'entity',
-    ),
-    question_tmpl='What administrative area is the place of death of the lyricist of the anthem '
-                  'of the country of citizenship of the head of government of the jurisdiction '
-                  'that the flag of the basin country of the body of water that the capital of '
-                  'the country that {organization} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {organization} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'What is the anthem of {citizenship}?',
-        'Who wrote the lyrics for {anthem}?',
-        'Where did {lyricist} die?',
-        'What administrative area is {death} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {organization} is in?',
-        'What body of water is the capital of the country that {organization} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {organization} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {organization} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {organization} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {organization} is in is on '
-        'applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{organization} is in is on applies to?',
-        'What is the anthem of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {organization} is in is on applies to?',
-        'Who wrote the lyrics for the anthem of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {organization} is in is on applies to?',
-        'Where did the lyricist of the anthem of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {organization} is in is on applies to die?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q43229',),
-    sitelink_nodes=(0, 12),
-)
-
-BUILDING_COUNTRY_BORDER_STATE_JURISDICTION_GOVERNMENT_CITIZENSHIP_GOVERNMENT2_HOLDER_BIRTH_ENTITY_CAPITAL_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P47',
-        'P1906',
-        'P1001',
-        'P6',
-        'P27',
-        'P1313',
-        'P1308',
-        'P19',
-        'P131',
-        'P36',
-        'P131',
-    ),
-    node_names=(
-        'building',
-        'country',
-        'border',
-        'state',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'government2',
-        'holder',
-        'birth',
-        'entity',
-        'capital',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the capital of the area containing the birthplace '
-                  'of the holder of the office of the office of the head of government of the '
-                  'country of citizenship of the head of government of the jurisdiction that the '
-                  'office of the head of state of the country bordering the country that '
-                  '{building} is in applies to located in?',
-    sub_q_tmpls=(
-        'What country is {building} in?',
-        'What country does {country} border?',
-        'What office does the head of state of {border} hold?',
-        'What jurisdiction does {state} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'What office does the head of government of {citizenship} hold?',
-        'Who holds the office of {government2}?',
-        'Where was {holder} born?',
-        'What administrative area is {birth} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country does the country that {building} is in border?',
-        'What office does the head of state of the country bordering the country that {building} '
-        'is in hold?',
-        'What jurisdiction does the office of the head of state of the country bordering the '
-        'country that {building} is in apply to?',
-        'Who is the head of government of the jurisdiction that the office of the head of state '
-        'of the country bordering the country that {building} is in applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the office of the head of state of the country bordering the country that {building} is '
-        'in applies to?',
-        'What office does the head of government of the country of citizenship of the head of '
-        'government of the jurisdiction that the office of the head of state of the country '
-        'bordering the country that {building} is in applies to hold?',
-        'Who holds the office of the office of the head of government of the country of '
-        'citizenship of the head of government of the jurisdiction that the office of the head of '
-        'state of the country bordering the country that {building} is in applies to?',
-        'Where was the holder of the office of the office of the head of government of the '
-        'country of citizenship of the head of government of the jurisdiction that the office of '
-        'the head of state of the country bordering the country that {building} is in applies to '
-        'born?',
-        'What administrative area is the birthplace of the holder of the office of the office of '
-        'the head of government of the country of citizenship of the head of government of the '
-        'jurisdiction that the office of the head of state of the country bordering the country '
-        'that {building} is in applies to located in?',
-        'What is the capital of the area containing the birthplace of the holder of the office of '
-        'the office of the head of government of the country of citizenship of the head of '
-        'government of the jurisdiction that the office of the head of state of the country '
-        'bordering the country that {building} is in applies to?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q113813711',),
-    sitelink_nodes=(0, 12),
-)
-
-ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_ANTHEM_LYRICIST_DEATH_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P85',
-        'P676',
-        'P20',
-        'P131',
-    ),
-    node_names=(
-        'entity',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'anthem',
-        'lyricist',
-        'death',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the place of death of the lyricist of the anthem '
-                  'of the country of citizenship of the head of government of the jurisdiction '
-                  'that the flag of the basin country of the body of water that the capital of '
-                  'the country that {entity} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {entity} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'What is the anthem of {citizenship}?',
-        'Who wrote the lyrics for {anthem}?',
-        'Where did {lyricist} die?',
-        'What administrative area is {death} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {entity} is in?',
-        'What body of water is the capital of the country that {entity} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {entity} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {entity} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {entity} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {entity} is in is on applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{entity} is in is on applies to?',
-        'What is the anthem of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {entity} is in is on applies to?',
-        'Who wrote the lyrics for the anthem of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {entity} is in is on applies to?',
-        'Where did the lyricist of the anthem of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {entity} is in is on applies to die?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q43229',),
-    sitelink_nodes=(0, 12),
-)
-
-ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_SPOUSE_BIRTH_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-        'P26',
-        'P19',
-        'P131',
-    ),
-    node_names=(
-        'entity',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-        'spouse',
-        'birth',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the birthplace of the spouse of the head of state '
-                  'of the country of citizenship of the head of government of the jurisdiction '
-                  'that the flag of the basin country of the body of water that the capital of '
-                  'the country that {entity} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {entity} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-        'Who is the spouse of {state}?',
-        'Where was {spouse} born?',
-        'What administrative area is {birth} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {entity} is in?',
-        'What body of water is the capital of the country that {entity} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {entity} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {entity} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {entity} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {entity} is in is on applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{entity} is in is on applies to?',
-        'Who is the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {entity} is in is on applies to?',
-        'Who is the spouse of the head of state of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {entity} is in is on applies to?',
-        'Where was the spouse of the head of state of the country of citizenship of the head of '
-        'government of the jurisdiction that the flag of the basin country of the body of water '
-        'that the capital of the country that {entity} is in is on applies to born?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q811979',),
-    sitelink_nodes=(0, 12),
-)
-
-ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY2_ENTITY22_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'entity',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-        'birth',
-        'entity2',
-        'entity22',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the head of '
-                  'state of the country of citizenship of the head of government of the '
-                  'jurisdiction that the flag of the basin country of the body of water that the '
-                  'capital of the country that {entity} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {entity} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-        'Where was {state} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity2} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {entity} is in?',
-        'What body of water is the capital of the country that {entity} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {entity} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {entity} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {entity} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {entity} is in is on applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{entity} is in is on applies to?',
-        'Who is the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {entity} is in is on applies to?',
-        'Where was the head of state of the country of citizenship of the head of government of '
-        'the jurisdiction that the flag of the basin country of the body of water that the '
-        'capital of the country that {entity} is in is on applies to born?',
-        'What administrative area is the birthplace of the head of state of the country of '
-        'citizenship of the head of government of the jurisdiction that the flag of the basin '
-        'country of the body of water that the capital of the country that {entity} is in is on '
-        'applies to located in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q39614',),
-    sitelink_nodes=(0, 12),
-)
-
-WORK_ORIGIN_BORDER_CAPITAL_COUNTRY_BODY_JURISDICTION_GOVERNMENT_PARTY_CHAIRPERSON_BIRTH_ENTITY_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P495',
-        'P47',
-        'P36',
-        'P17',
-        'P194',
-        'P1001',
-        'P6',
-        'P102',
-        'P488',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'work',
-        'origin',
-        'border',
-        'capital',
-        'country',
-        'body',
-        'jurisdiction',
-        'government',
-        'party',
-        'chairperson',
-        'birth',
-        'entity',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the '
-                  'chairperson of the political party of the head of government of the '
-                  'jurisdiction that the legislative body of the country that the capital of the '
-                  'country bordering the country of origin of {work} is in applies to located in?',
-    sub_q_tmpls=(
-        'What country is {work} from?',
-        'What country does {origin} border?',
-        'What is the capital of {border}?',
-        'What country is {capital} in?',
-        'What is the legislative body of {country}?',
-        'What jurisdiction does {body} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What political party does {government} belong to?',
-        'Who is the chairperson of {party}?',
-        'Where was {chairperson} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country does the country of origin of {work} border?',
-        'What is the capital of the country bordering the country of origin of {work}?',
-        'What country is the capital of the country bordering the country of origin of {work} in?',
-        'What is the legislative body of the country that the capital of the country bordering '
-        'the country of origin of {work} is in?',
-        'What jurisdiction does the legislative body of the country that the capital of the '
-        'country bordering the country of origin of {work} is in apply to?',
-        'Who is the head of government of the jurisdiction that the legislative body of the '
-        'country that the capital of the country bordering the country of origin of {work} is in '
-        'applies to?',
-        'What political party does the head of government of the jurisdiction that the '
-        'legislative body of the country that the capital of the country bordering the country of '
-        'origin of {work} is in applies to belong to?',
-        'Who is the chairperson of the political party of the head of government of the '
-        'jurisdiction that the legislative body of the country that the capital of the country '
-        'bordering the country of origin of {work} is in applies to?',
-        'Where was the chairperson of the political party of the head of government of the '
-        'jurisdiction that the legislative body of the country that the capital of the country '
-        'bordering the country of origin of {work} is in applies to born?',
-        'What administrative area is the birthplace of the chairperson of the political party of '
-        'the head of government of the jurisdiction that the legislative body of the country that '
-        'the capital of the country bordering the country of origin of {work} is in applies to '
-        'located in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q47461344',),
-    sitelink_nodes=(0, 12),
-)
-
-CEMETERY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'cemetery',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-        'birth',
-        'entity',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the head of '
-                  'state of the country of citizenship of the head of government of the '
-                  'jurisdiction that the flag of the basin country of the body of water that the '
-                  'capital of the country that {cemetery} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {cemetery} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-        'Where was {state} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {cemetery} is in?',
-        'What body of water is the capital of the country that {cemetery} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {cemetery} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {cemetery} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {cemetery} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {cemetery} is in is on applies '
-        'to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{cemetery} is in is on applies to?',
-        'Who is the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {cemetery} is in is on applies to?',
-        'Where was the head of state of the country of citizenship of the head of government of '
-        'the jurisdiction that the flag of the basin country of the body of water that the '
-        'capital of the country that {cemetery} is in is on applies to born?',
-        'What administrative area is the birthplace of the head of state of the country of '
-        'citizenship of the head of government of the jurisdiction that the flag of the basin '
-        'country of the body of water that the capital of the country that {cemetery} is in is on '
-        'applies to located in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q39614',),
-    sitelink_nodes=(0, 12),
-)
-
-HILL_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'hill',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-        'birth',
-        'entity',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the head of '
-                  'state of the country of citizenship of the head of government of the '
-                  'jurisdiction that the flag of the basin country of the body of water that the '
-                  'capital of the country that {hill} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {hill} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-        'Where was {state} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {hill} is in?',
-        'What body of water is the capital of the country that {hill} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {hill} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {hill} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {hill} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {hill} is in is on applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{hill} is in is on applies to?',
-        'Who is the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {hill} is in is on applies to?',
-        'Where was the head of state of the country of citizenship of the head of government of '
-        'the jurisdiction that the flag of the basin country of the body of water that the '
-        'capital of the country that {hill} is in is on applies to born?',
-        'What administrative area is the birthplace of the head of state of the country of '
-        'citizenship of the head of government of the jurisdiction that the flag of the basin '
-        'country of the body of water that the capital of the country that {hill} is in is on '
-        'applies to located in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q39614',),
-    sitelink_nodes=(0, 12),
-)
-
-RIVER_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P36',
-        'P206',
-        'P205',
-        'P163',
-        'P1001',
-        'P6',
-        'P27',
-        'P35',
-        'P19',
-        'P131',
-        'P131',
-    ),
-    node_names=(
-        'river',
-        'country',
-        'capital',
-        'water',
-        'country2',
-        'flag',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'state',
-        'birth',
-        'entity',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the area containing the birthplace of the head of '
-                  'state of the country of citizenship of the head of government of the '
-                  'jurisdiction that the flag of the basin country of the body of water that the '
-                  'capital of the country that {river} is in is on applies to located in?',
-    sub_q_tmpls=(
-        'What country is {river} in?',
-        'What is the capital of {country}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the flag of {country2}?',
-        'What jurisdiction does {flag} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'Who is the head of state of {citizenship}?',
-        'Where was {state} born?',
-        'What administrative area is {birth} located in?',
-        'What administrative area is {entity} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What is the capital of the country that {river} is in?',
-        'What body of water is the capital of the country that {river} is in located on?',
-        'What country is the drainage basin of the body of water that the capital of the country '
-        'that {river} is in is on in?',
-        'What is the flag of the basin country of the body of water that the capital of the '
-        'country that {river} is in is on?',
-        'What jurisdiction does the flag of the basin country of the body of water that the '
-        'capital of the country that {river} is in is on apply to?',
-        'Who is the head of government of the jurisdiction that the flag of the basin country of '
-        'the body of water that the capital of the country that {river} is in is on applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the flag of the basin country of the body of water that the capital of the country that '
-        '{river} is in is on applies to?',
-        'Who is the head of state of the country of citizenship of the head of government of the '
-        'jurisdiction that the flag of the basin country of the body of water that the capital of '
-        'the country that {river} is in is on applies to?',
-        'Where was the head of state of the country of citizenship of the head of government of '
-        'the jurisdiction that the flag of the basin country of the body of water that the '
-        'capital of the country that {river} is in is on applies to born?',
-        'What administrative area is the birthplace of the head of state of the country of '
-        'citizenship of the head of government of the jurisdiction that the flag of the basin '
-        'country of the body of water that the capital of the country that {river} is in is on '
-        'applies to located in?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q39614',),
-    sitelink_nodes=(0, 12),
-)
-
-SCULPTURE_COUNTRY_BORDER_ARMS_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_HOLDER_BIRTH_ENTITY_CAPITAL_ENTITY2_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P17',
-        'P47',
-        'P237',
-        'P1001',
-        'P35',
-        'P27',
-        'P1313',
-        'P1308',
-        'P19',
-        'P131',
-        'P36',
-        'P131',
-    ),
-    node_names=(
-        'sculpture',
-        'country',
-        'border',
-        'arms',
-        'jurisdiction',
-        'state',
-        'citizenship',
-        'government',
-        'holder',
-        'birth',
-        'entity',
-        'capital',
-        'entity2',
-    ),
-    question_tmpl='What administrative area is the capital of the area containing the birthplace '
-                  'of the holder of the office of the office of the head of government of the '
-                  'country of citizenship of the head of state of the jurisdiction that the coat '
-                  'of arms of the country bordering the country that {sculpture} is in applies to '
-                  'located in?',
-    sub_q_tmpls=(
-        'What country is {sculpture} in?',
-        'What country does {country} border?',
-        'What is the coat of arms of {border}?',
-        'What jurisdiction does {arms} apply to?',
-        'Who is the head of state of {jurisdiction}?',
-        'What is the country of citizenship of {state}?',
-        'What office does the head of government of {citizenship} hold?',
-        'Who holds the office of {government}?',
-        'Where was {holder} born?',
-        'What administrative area is {birth} located in?',
-        'What is the capital of {entity}?',
-        'What administrative area is {capital} located in?',
-    ),
-    prefix_q_tmpls=(
-        'What country does the country that {sculpture} is in border?',
-        'What is the coat of arms of the country bordering the country that {sculpture} is in?',
-        'What jurisdiction does the coat of arms of the country bordering the country that '
-        '{sculpture} is in apply to?',
-        'Who is the head of state of the jurisdiction that the coat of arms of the country '
-        'bordering the country that {sculpture} is in applies to?',
-        'What is the country of citizenship of the head of state of the jurisdiction that the '
-        'coat of arms of the country bordering the country that {sculpture} is in applies to?',
-        'What office does the head of government of the country of citizenship of the head of '
-        'state of the jurisdiction that the coat of arms of the country bordering the country '
-        'that {sculpture} is in applies to hold?',
-        'Who holds the office of the office of the head of government of the country of '
-        'citizenship of the head of state of the jurisdiction that the coat of arms of the '
-        'country bordering the country that {sculpture} is in applies to?',
-        'Where was the holder of the office of the office of the head of government of the '
-        'country of citizenship of the head of state of the jurisdiction that the coat of arms of '
-        'the country bordering the country that {sculpture} is in applies to born?',
-        'What administrative area is the birthplace of the holder of the office of the office of '
-        'the head of government of the country of citizenship of the head of state of the '
-        'jurisdiction that the coat of arms of the country bordering the country that {sculpture} '
-        'is in applies to located in?',
-        'What is the capital of the area containing the birthplace of the holder of the office of '
-        'the office of the head of government of the country of citizenship of the head of state '
-        'of the jurisdiction that the coat of arms of the country bordering the country that '
-        '{sculpture} is in applies to?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q860861',),
-    sitelink_nodes=(0, 12),
-)
-
-NAME_NAME2_BODY_COUNTRY_STATE_HELD_JURISDICTION_GOVERNMENT_HOLDER_CITIZENSHIP_WIKIPROJECT_SUBJECT_CAPITAL_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P407',
-        'P1018',
-        'P17',
-        'P35',
-        'P39',
-        'P1001',
-        'P1313',
-        'P1308',
-        'P27',
-        'P6104',
-        'P921',
-        'P36',
-    ),
-    node_names=(
-        'name',
-        'name2',
-        'body',
-        'country',
-        'state',
-        'held',
-        'jurisdiction',
-        'government',
-        'holder',
-        'citizenship',
-        'wikiproject',
-        'subject',
-        'capital',
-    ),
-    question_tmpl='What is the capital of the main subject of the maintained by WikiProject of '
-                  'the country of citizenship of the holder of the office of the office of the '
-                  'head of government of the jurisdiction that the position held by the head of '
-                  'state of the country that the regulatory body of the language of {name} is in '
-                  'applies to?',
-    sub_q_tmpls=(
-        'What language is {name} written in?',
-        'What is the regulatory body of {name2}?',
-        'What country is {body} in?',
-        'Who is the head of state of {country}?',
-        'What position does {state} hold?',
-        'What jurisdiction does {held} apply to?',
-        'What office does the head of government of {jurisdiction} hold?',
-        'Who holds the office of {government}?',
-        'What is the country of citizenship of {holder}?',
-        'What is the maintained by WikiProject of {citizenship}?',
-        'What is the main subject of {wikiproject}?',
-        'What is the capital of {subject}?',
-    ),
-    prefix_q_tmpls=(
-        'What is the regulatory body of the language of {name}?',
-        'What country is the regulatory body of the language of {name} in?',
-        'Who is the head of state of the country that the regulatory body of the language of '
-        '{name} is in?',
-        'What position does the head of state of the country that the regulatory body of the '
-        'language of {name} is in hold?',
-        'What jurisdiction does the position held by the head of state of the country that the '
-        'regulatory body of the language of {name} is in apply to?',
-        'What office does the head of government of the jurisdiction that the position held by '
-        'the head of state of the country that the regulatory body of the language of {name} is '
-        'in applies to hold?',
-        'Who holds the office of the office of the head of government of the jurisdiction that '
-        'the position held by the head of state of the country that the regulatory body of the '
-        'language of {name} is in applies to?',
-        'What is the country of citizenship of the holder of the office of the office of the head '
-        'of government of the jurisdiction that the position held by the head of state of the '
-        'country that the regulatory body of the language of {name} is in applies to?',
-        'What is the maintained by WikiProject of the country of citizenship of the holder of the '
-        'office of the office of the head of government of the jurisdiction that the position '
-        'held by the head of state of the country that the regulatory body of the language of '
-        '{name} is in applies to?',
-        'What is the main subject of the maintained by WikiProject of the country of citizenship '
-        'of the holder of the office of the office of the head of government of the jurisdiction '
-        'that the position held by the head of state of the country that the regulatory body of '
-        'the language of {name} is in applies to?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q101352',),
-    sitelink_nodes=(0, 12),
-)
-
-BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_POINT_COUNTRY2_BODY_JURISDICTION_GOVERNMENT_CITIZENSHIP_DOMAIN_SPEC = ChainSpec(  # noqa: E501
-    relations=(
-        'P131',
-        'P131',
-        'P36',
-        'P206',
-        'P205',
-        'P610',
-        'P17',
-        'P194',
-        'P1001',
-        'P6',
-        'P27',
-        'P78',
-    ),
-    node_names=(
-        'building',
-        'entity',
-        'entity2',
-        'capital',
-        'water',
-        'country',
-        'point',
-        'country2',
-        'body',
-        'jurisdiction',
-        'government',
-        'citizenship',
-        'domain',
-    ),
-    question_tmpl='What is the top-level Internet domain of the country of citizenship of the '
-                  'head of government of the jurisdiction that the legislative body of the '
-                  'country that the highest point of the basin country of the body of water that '
-                  'the capital of the area containing the area containing {building} is on is in '
-                  'applies to?',
-    sub_q_tmpls=(
-        'What administrative area is {building} located in?',
-        'What administrative area is {entity} located in?',
-        'What is the capital of {entity2}?',
-        'What body of water is {capital} located on?',
-        'What country is the drainage basin of {water} in?',
-        'What is the highest point of {country}?',
-        'What country is {point} in?',
-        'What is the legislative body of {country2}?',
-        'What jurisdiction does {body} apply to?',
-        'Who is the head of government of {jurisdiction}?',
-        'What is the country of citizenship of {government}?',
-        'What is the top-level Internet domain of {citizenship}?',
-    ),
-    prefix_q_tmpls=(
-        'What administrative area is the area containing {building} located in?',
-        'What is the capital of the area containing the area containing {building}?',
-        'What body of water is the capital of the area containing the area containing {building} '
-        'located on?',
-        'What country is the drainage basin of the body of water that the capital of the area '
-        'containing the area containing {building} is on in?',
-        'What is the highest point of the basin country of the body of water that the capital of '
-        'the area containing the area containing {building} is on?',
-        'What country is the highest point of the basin country of the body of water that the '
-        'capital of the area containing the area containing {building} is on in?',
-        'What is the legislative body of the country that the highest point of the basin country '
-        'of the body of water that the capital of the area containing the area containing '
-        '{building} is on is in?',
-        'What jurisdiction does the legislative body of the country that the highest point of the '
-        'basin country of the body of water that the capital of the area containing the area '
-        'containing {building} is on is in apply to?',
-        'Who is the head of government of the jurisdiction that the legislative body of the '
-        'country that the highest point of the basin country of the body of water that the '
-        'capital of the area containing the area containing {building} is on is in applies to?',
-        'What is the country of citizenship of the head of government of the jurisdiction that '
-        'the legislative body of the country that the highest point of the basin country of the '
-        'body of water that the capital of the area containing the area containing {building} is '
-        'on is in applies to?',
-    ),
-    reasoning_type='12hop_template',
-    head_type_include=('Q16970',),
-    sitelink_nodes=(0, 12),
-)
-
 CHAIN_SPECS = {
     s.key: s
     for s in (
@@ -3016,61 +724,27 @@ CHAIN_SPECS = {
         BIRTHPLACE_CAPITAL_SPEC,
         ARTICLE_AUTHOR_OCCUPATION_SPEC,
         SPORTS_VENUE_CAPITAL_SPEC,
-        LYRICIST_BIRTHDATE_SPEC,
-        FILM_POSITION_JURISDICTION_SPEC,
         SINGLE_PREDECESSOR_CAPITAL_SPEC,
         SINGLE_SUCCESSOR_CAPITAL_SPEC,
         SINGLE_ALBUM_WATER_SPEC,
-        SINGLE_SUCCESSOR_YEAR_SPEC,
-        ENTITY_WATERCOURSE_COUNTRY_ARMS_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_HOLDER_SPEC,
-        COMPOSITION_PERFORMER_LABEL_FOUNDER_BIRTH_ENTITY_CAPITAL_ENTITY2_ENTITY22_SPEC,
-        DOCUMENT_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_STATE2_HOLDER_BIRTH_ENTITY_ENTITY2_SPEC,
-        MOUNTAIN_RANGE_ENTITY_CAPITAL_ENTITY2_ENTITY22_BODY_JURISDICTION_GOVERNMENT_SPEC,
-        DOCUMENT_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_STATE2_HOLDER_BIRTH_ENTITY_ENTITY2_GOVERNMENT_SPEC,
-        SCHOOL_ENTITY_BODY_COUNTRY_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_SPEC,
-        COLLECTION_COUNTRY_GOVERNMENT_HOLDER_PARTY_CHAIRPERSON_BIRTH_ENTITY_CAPITAL_ENTITY2_ENTITY22_SPEC,
-        ENTITY_WATER_COUNTRY_FLAG_JURISDICTION_ANTHEM_LYRICIST_BIRTH_ENTITY2_CAPITAL_ENTITY22_SPEC,
-        ENTITY_WATER_COUNTRY_GOVERNMENT_JURISDICTION_GOVERNMENT2_CITIZENSHIP_STATE_HOLDER_BIRTH_ENTITY2_ENTITY22_SPEC,
-        FILM_DIRECTOR_BIRTH_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_DOMAIN_SPEC,
         BUSINESS_LOCATION_ENTITY_ENTITY2_GOVERNMENT_EDUCATED_ENTITY22_CAPITAL_COUNTRY_SPEC,
         BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_POINT_COUNTRY2_STATE_SPEC,
-        WORK_ORIGIN_BORDER_CAPITAL_COUNTRY_FLAG_JURISDICTION_GOVERNMENT_PARTY_SPEC,
-        ASTEROID_DISCOVERY_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_GOVERNMENT_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT2_SPEC,
-        NAME_NAME2_BODY_COUNTRY_STATE_HELD_JURISDICTION_GOVERNMENT_HOLDER_CITIZENSHIP_DOMAIN_SPEC,
-        SEASON_COUNTRY_FLAG_JURISDICTION_WIKIPROJECT_SUBJECT_REPLACES_CAPITAL_GOVERNMENT_SPEC,
-        HUMAN_CITIZENSHIP_COUNTRY_GOVERNMENT_EDUCATED_ENTITY_ENTITY2_CAPITAL_ENTITY22_SPEC,
         ASTEROID_DISCOVERY_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_GOVERNMENT_HOLDER_SPEC,
-        ENTITY_WATERCOURSE_COUNTRY_ARMS_JURISDICTION_GOVERNMENT_CITIZENSHIP_POINT_ENTITY2_ENTITY22_CAPITAL_SPEC,
-        BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_BODY_COUNTRY2_DOMAIN_SPEC,
-        HUMAN_BIRTH_CAPITAL_ENTITY_CAPITAL2_ENTITY2_BODY_COUNTRY_GOVERNMENT_HOLDER_CITIZENSHIP_FLAG_JURISDICTION_SPEC,
-        FILM_DIRECTOR_BIRTH_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_FLAG_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_SPEC,
-        ORGANIZATION_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_ANTHEM_LYRICIST_DEATH_ENTITY_SPEC,
-        BUILDING_COUNTRY_BORDER_STATE_JURISDICTION_GOVERNMENT_CITIZENSHIP_GOVERNMENT2_HOLDER_BIRTH_ENTITY_CAPITAL_ENTITY2_SPEC,
-        ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_ANTHEM_LYRICIST_DEATH_ENTITY2_SPEC,
-        ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_SPOUSE_BIRTH_ENTITY2_SPEC,
-        ENTITY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY2_ENTITY22_SPEC,
-        WORK_ORIGIN_BORDER_CAPITAL_COUNTRY_BODY_JURISDICTION_GOVERNMENT_PARTY_CHAIRPERSON_BIRTH_ENTITY_ENTITY2_SPEC,
-        CEMETERY_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC,
-        HILL_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC,
-        RIVER_COUNTRY_CAPITAL_WATER_COUNTRY2_FLAG_JURISDICTION_GOVERNMENT_CITIZENSHIP_STATE_BIRTH_ENTITY_ENTITY2_SPEC,
-        SCULPTURE_COUNTRY_BORDER_ARMS_JURISDICTION_STATE_CITIZENSHIP_GOVERNMENT_HOLDER_BIRTH_ENTITY_CAPITAL_ENTITY2_SPEC,
-        NAME_NAME2_BODY_COUNTRY_STATE_HELD_JURISDICTION_GOVERNMENT_HOLDER_CITIZENSHIP_WIKIPROJECT_SUBJECT_CAPITAL_SPEC,
-        BUILDING_ENTITY_ENTITY2_CAPITAL_WATER_COUNTRY_POINT_COUNTRY2_BODY_JURISDICTION_GOVERNMENT_CITIZENSHIP_DOMAIN_SPEC,
     )
 }
 
 
 # --- pure row -> item mapping (no network) -----------------------------------
 def _entity_from_row(row: dict, var: str) -> Entity:
-    name = _val(row, f"{var}Label") or ""
-    title = _val(row, f"{var}Title")
+    name = value_of(row, f"{var}Label") or ""
+    title = value_of(row, f"{var}Title")
     # Both endpoints can return a missing or bare-QID label, so fall back to the enwiki title.
-    if not name or _is_bare_qid(name):
+    if not name or is_bare_qid(name):
         name = title or name
     return Entity(
         name=name,
-        qid=_qid_from_uri(_val(row, var) or ""),
-        aliases=_aliases_from_altlabel(_val(row, f"{var}AltLabel"), name),
+        qid=qid_from_uri(value_of(row, var) or ""),
+        aliases=split_aliases(value_of(row, f"{var}AltLabel"), name),
         wiki_title=title,
     )
 
@@ -3081,7 +755,7 @@ def head_qualifier_of(row: dict, spec: ChainSpec) -> str | None:
     """
     if not spec.head_qualifier:
         return None
-    raw = _val(row, "n0Qual")
+    raw = value_of(row, "n0Qual")
     return _QUALIFIER_PARSERS[spec.head_qualifier[1]](raw) if raw else None
 
 
@@ -3096,7 +770,7 @@ def row_to_item(row: dict, spec: ChainSpec) -> MultiHopItem | None:
     if spec.head_numbered and nodes[0].wiki_title:
         nodes[0] = replace(nodes[0], name=nodes[0].wiki_title)
     if spec.terminal_literal:
-        raw = _val(row, f"n{spec.n_hops}")
+        raw = value_of(row, f"n{spec.n_hops}")
         year = year_from_literal(raw) if raw else None
         if not year:
             return None
@@ -3130,12 +804,12 @@ def reduce_head_qualifier(rows: Sequence[dict], spec: ChainSpec) -> list[dict]:
         return list(rows)
     best: dict[str, str] = {}
     for row in rows:
-        head, rendered = _val(row, "n0") or "", head_qualifier_of(row, spec)
+        head, rendered = value_of(row, "n0") or "", head_qualifier_of(row, spec)
         if rendered is not None and (head not in best or int(rendered) < int(best[head])):
             best[head] = rendered
     out = []
     for row in rows:
-        pinned = best.get(_val(row, "n0") or "")
+        pinned = best.get(value_of(row, "n0") or "")
         out.append(row if pinned is None
                    else {**row, "n0Qual": {"type": "literal", "value": f"{pinned}-01-01"}})
     return out
@@ -3166,6 +840,53 @@ def items_from_rows(rows: Iterable[dict], spec: ChainSpec) -> list[MultiHopItem]
             continue
         out.setdefault(item.item_id, item)
     return list(out.values())
+
+
+# Source QIDs per out-degree query, small enough that a VALUES block stays cheap to plan.
+_DEGREE_CHUNK = 1500
+
+
+def true_out_degree_ambiguous(
+    relation: str, qids: Iterable[str], session: requests.Session | None = None,
+) -> set[str]:
+    """The QIDs a relation truly gives several values, whether or not those branches completed."""
+    pool = sorted(set(qids))
+    found: set[str] = set()
+    for i in range(0, len(pool), _DEGREE_CHUNK):
+        sources = " ".join(f"wd:{qid}" for qid in pool[i : i + _DEGREE_CHUNK])
+        q = (
+            PREFIXES + f"\nSELECT ?s\nWHERE {{\n  {{ SELECT ?s (COUNT(DISTINCT ?o) AS ?k)\n"
+            f"    WHERE {{\n      VALUES ?s {{ {sources} }}\n"
+            f"      ?s {predicate_path(relation)} ?o .\n    }} GROUP BY ?s\n  }}\n"
+            f"  FILTER(?k > 1)\n}}\n"
+        )
+        rows = run_sparql(q, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
+        found |= {qid for row in rows if (qid := qid_from_uri(value_of(row, "s") or ""))}
+    return found
+
+
+def true_ambiguous_hops(
+    spec: ChainSpec, items: Sequence[MultiHopItem], session: requests.Session | None = None,
+) -> dict[int, set[str]]:
+    """Each hop's truly multi-valued source QIDs, asked over the sources this build produced."""
+    out: dict[int, set[str]] = {}
+    for hop, relation in enumerate(spec.relations):
+        sources = {qid for item in items if (qid := item.nodes[hop].qid)}
+        if flagged := true_out_degree_ambiguous(relation, sources, session):
+            out[hop] = flagged
+    return out
+
+
+def drop_true_ambiguous(
+    items: Sequence[MultiHopItem], flagged: dict[int, set[str]],
+) -> tuple[list[MultiHopItem], list[MultiHopItem]]:
+    """Split items into (kept, dropped), the latter passing through a flagged source at its hop."""
+    kept: list[MultiHopItem] = []
+    dropped: list[MultiHopItem] = []
+    for item in items:
+        bad = any(item.nodes[hop].qid in qids for hop, qids in flagged.items())
+        (dropped if bad else kept).append(item)
+    return kept, dropped
 
 
 # Tokens too generic for a shared one to signal that the head is named after the bridge.
@@ -3338,11 +1059,11 @@ def discovered_head_qids(
     for i in range(0, len(pool), _TYPE_BATCH):
         heads = " ".join(f"wd:{qid}" for qid in pool[i : i + _TYPE_BATCH])
         q = (
-            _PREFIXES + f"\nSELECT DISTINCT ?h\nWHERE {{\n  VALUES ?h {{ {heads} }}\n"
+            PREFIXES + f"\nSELECT DISTINCT ?h\nWHERE {{\n  VALUES ?h {{ {heads} }}\n"
             f"  VALUES ?bad {{ {bad} }}\n  ?h wdt:P31/wdt:P279* ?bad .\n}}\n"
         )
         rows = run_sparql(q, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
-        found |= {qid for row in rows if (qid := _qid_from_uri(_val(row, "h") or ""))}
+        found |= {qid for row in rows if (qid := qid_from_uri(value_of(row, "h") or ""))}
     return found
 
 
@@ -3381,20 +1102,20 @@ def _titles_map_qlever(
     for i in range(0, len(qids), _TITLE_CHUNK):
         chunk = qids[i : i + _TITLE_CHUNK]
         values = " ".join(f"wd:{q}" for q in chunk)
-        query = _PREFIXES + f"""
+        query = PREFIXES + f"""
 SELECT ?e ?eTitle ?eLabel WHERE {{
   VALUES ?e {{ {values} }}
-  ?eArticle schema:about ?e ; schema:isPartOf <{_ENWIKI}> ; schema:name ?eTitle .
+  ?eArticle schema:about ?e ; schema:isPartOf <{ENWIKI}> ; schema:name ?eTitle .
   OPTIONAL {{ ?e rdfs:label ?eLabel . FILTER(LANG(?eLabel) = "en") }}
 }}
 """
         for r in run_sparql(
             query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session
         ):
-            qid = _qid_from_uri(_val(r, "e") or "")
-            title = _val(r, "eTitle")
+            qid = qid_from_uri(value_of(r, "e") or "")
+            title = value_of(r, "eTitle")
             if qid and title:
-                out[qid] = (title, _val(r, "eLabel") or title)
+                out[qid] = (title, value_of(r, "eLabel") or title)
     return out
 
 
@@ -3413,11 +1134,11 @@ def _head_qids_qlever(spec: ChainSpec, session: requests.Session | None) -> list
         good = " ".join(f"wd:{qid}" for qid in spec.head_type_include)
         lines += [f"  VALUES ?headKind {{ {good} }}", "  ?n0 wdt:P31/wdt:P279* ?headKind ."]
     lines.append(f"  ?n0 {predicate_path(spec.relations[0])} ?n1 .")
-    lines.append(f"  ?n0Article schema:about ?n0 ; schema:isPartOf <{_ENWIKI}> .")
+    lines.append(f"  ?n0Article schema:about ?n0 ; schema:isPartOf <{ENWIKI}> .")
     body = "\n".join(lines)
-    query = _PREFIXES + f"\nSELECT DISTINCT ?n0\nWHERE {{\n{body}\n}}\n"
+    query = PREFIXES + f"\nSELECT DISTINCT ?n0\nWHERE {{\n{body}\n}}\n"
     rows = run_sparql(query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
-    return [qid for r in rows if (qid := _qid_from_uri(_val(r, "n0") or ""))]
+    return [qid for r in rows if (qid := qid_from_uri(value_of(r, "n0") or ""))]
 
 
 def _chain_from_heads_sparql(spec: ChainSpec, qids: Sequence[str]) -> str:
@@ -3436,13 +1157,14 @@ def _chain_from_heads_sparql(spec: ChainSpec, qids: Sequence[str]) -> str:
     if spec.terminal_literal:
         sel += f" ?n{spec.n_hops}"
     body = "\n".join(lines)
-    return _PREFIXES + f"\nSELECT DISTINCT {sel}\nWHERE {{\n{body}\n}}\n"
+    return PREFIXES + f"\nSELECT DISTINCT {sel}\nWHERE {{\n{body}\n}}\n"
 
 
 def fetch_rows_staged(
     spec: ChainSpec,
     limit: int | None = None,
     session: requests.Session | None = None,
+    workers: int = 1,
 ) -> list[dict]:
     """Enumerate a spec's chains by first resolving the head population, then traversing every hop
     from small VALUES-bound chunks of it, with every node's enwiki title fetched after in its own
@@ -3452,21 +1174,33 @@ def fetch_rows_staged(
     heads = _head_qids_qlever(spec, session)
     if limit is not None:
         heads = heads[:limit]
+    chunks = [heads[i : i + _HEAD_CHUNK] for i in range(0, len(heads), _HEAD_CHUNK)]
+
+    def traverse(chunk: list[str]) -> list[dict]:
+        # A per-thread session, since one `requests.Session` is not safe to share across threads.
+        return run_sparql(
+            _chain_from_heads_sparql(spec, chunk), url=WDQS_ENUM_URL,
+            timeout_s=WDQS_ENUM_TIMEOUT_S, session=None if workers > 1 else session,
+        )
+
     bare: list[dict] = []
-    for i in range(0, len(heads), _HEAD_CHUNK):
-        chunk = heads[i : i + _HEAD_CHUNK]
-        bare.extend(run_sparql(
-            _chain_from_heads_sparql(spec, chunk),
-            url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session,
-        ))
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for part in pool.map(traverse, chunks):
+                bare.extend(part)
+    else:
+        for chunk in chunks:
+            bare.extend(traverse(chunk))
     qids = {
         qid
         for row in bare
         for i in range(spec.n_entity_nodes)
-        if (qid := _qid_from_uri(_val(row, f"n{i}") or ""))
+        if (qid := qid_from_uri(value_of(row, f"n{i}") or ""))
     }
     titles = _titles_map_qlever(qids, session)
-    aliases = _alias_map_qlever(qids, session)
+    aliases = fetch_aliases(qids, session)
     rows: list[dict] = []
     for row in bare:
         # The single-query build inner-joins every node's sitelink, so a chain missing even one
@@ -3474,7 +1208,7 @@ def fetch_rows_staged(
         named = [
             q
             for i in range(spec.n_entity_nodes)
-            if (q := _qid_from_uri(_val(row, f"n{i}") or "")) and q in titles
+            if (q := qid_from_uri(value_of(row, f"n{i}") or "")) and q in titles
         ]
         if len(named) != spec.n_entity_nodes:
             continue
@@ -3493,9 +1227,12 @@ def fetch_rows(
     spec: ChainSpec,
     limit: int | None = None,
     session: requests.Session | None = None,
+    staged: bool | None = None,
 ) -> list[dict]:
-    """Enumerate a spec's chains on QLever and restitch aliases into WDQS's row shape."""
-    if spec.n_entity_nodes > STAGED_FETCH_ENTITY_NODES:
+    """Enumerate a spec's chains on QLever and restitch aliases into WDQS's row shape, `staged`
+    overriding the node-count heuristic for a chain the one-query form cannot plan.
+    """
+    if staged if staged is not None else spec.n_entity_nodes > STAGED_FETCH_ENTITY_NODES:
         return fetch_rows_staged(spec, limit=limit, session=session)
     rows = run_sparql(
         spec.sparql(limit=limit),
@@ -3507,12 +1244,12 @@ def fetch_rows(
         qid
         for row in rows
         for i in range(spec.n_entity_nodes)
-        if (qid := _qid_from_uri(_val(row, f"n{i}") or ""))
+        if (qid := qid_from_uri(value_of(row, f"n{i}") or ""))
     }
-    aliases = _alias_map_qlever(qids, session)
+    aliases = fetch_aliases(qids, session)
     for row in rows:
         for i in range(spec.n_entity_nodes):
-            qid = _qid_from_uri(_val(row, f"n{i}") or "")
+            qid = qid_from_uri(value_of(row, f"n{i}") or "")
             if qid and qid in aliases:
                 row[f"n{i}AltLabel"] = {"type": "literal", "value": aliases[qid]}
     return rows
@@ -3533,9 +1270,7 @@ KEEPABLE = frozenset({"eponyms", "discoveries", "number_only", "collisions", "va
 
 @dataclass(frozen=True)
 class BuildScreen:
-    """One construction screen's effect on a pool, as the counts plus the one sentence both the CLI
-    and the webapp report it with.
-    """
+    """What one construction screen removed from a pool, with a sentence saying so."""
 
     name: str
     removed: int
@@ -3545,9 +1280,7 @@ class BuildScreen:
 
 @dataclass
 class PoolBuild:
-    """A built pool together with what every screen removed, so one build reads the same whether it
-    was run from the CLI or from the webapp.
-    """
+    """A built pool together with what every construction screen removed from it."""
 
     spec: ChainSpec
     items: list[MultiHopItem]
@@ -3586,6 +1319,7 @@ def build_pool(
     limit: int | None = None,
     session: requests.Session | None = None,
     keep: Iterable[str] = (),
+    staged: bool | None = None,
 ) -> PoolBuild:
     """Enumerate a spec's chains and run every construction screen, which is the whole build bar
     writing the file.
@@ -3593,11 +1327,17 @@ def build_pool(
     keeping = frozenset(keep)
     if unknown := sorted(keeping - KEEPABLE):
         raise ValueError(f"{spec.key}: unknown screen(s) to keep {unknown}")
-    rows = fetch_rows(spec, limit=limit, session=session)
-    heads = {_qid_from_uri(_val(r, "n0") or "") for r in rows}
+    rows = fetch_rows(spec, limit=limit, session=session, staged=staged)
+    heads = {qid_from_uri(value_of(r, "n0") or "") for r in rows}
     items = items_from_rows(rows, spec)
     build = PoolBuild(spec=spec, items=items, n_rows=len(rows), n_heads=len(heads),
                       n_gold=len(items))
+    items, ambiguous = drop_true_ambiguous(items, true_ambiguous_hops(spec, items, session=session))
+    build.screens.append(BuildScreen(
+        "true_ambiguous_gold", len(ambiguous), len(items),
+        f"dropped {len(ambiguous)} chains through a truly multi-valued hop "
+        f"({_share(len(ambiguous), len(items) + len(ambiguous))})"
+        + _eg(i.question for i in ambiguous[:2])))
     if spec.head_numbered:
         untouched, stripped, bare = partition_numbered_eponyms(items, spec)
         build.screens.append(BuildScreen(

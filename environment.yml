@@ -1,20 +1,13 @@
-# Isolated conda environment for comptail. Everything the project needs lives
-# here — nothing is installed globally/into base.
-#
-# conda provides isolation + fast binary builds of the scientific/ML base and of
-# `uv`; uv then installs the Python/pip dependencies FAST into this same env.
+# The comptail conda environment: conda supplies Python, the scientific base and
+# uv, and uv then installs the rest into this same environment.
 #
 #   conda env create -f environment.yml        # step 1: env + binary base + uv
 #   conda activate comptail
 #   uv pip install -e '.[dev]'                  # step 2: fast install of the rest
 #
-# `uv pip` detects the active conda env (via CONDA_PREFIX) and installs into it —
-# no separate .venv is created. Do NOT use `uv sync`/`uv run` here; those manage
-# their own venv and would bypass conda. Use the `uv pip` interface only.
+# Use `uv pip` only: `uv sync` and `uv run` would make their own venv.
 #
-# PLATFORM NOTE: vLLM targets Linux + CUDA. On macOS the step-2 vllm build may
-# fail — run step 2 on the Linux GPU host where evaluation happens. For local Mac
-# dev of the data/freq/analysis stack, drop the `vllm` line from pyproject first.
+# vLLM needs Linux and CUDA; elsewhere, drop it from pyproject.toml before step 2.
 name: comptail
 channels:
   - conda-forge
@@ -23,7 +16,6 @@ dependencies:
   - uv                    # fast installer, used for step 2 inside this env
   # scientific base (binary builds from conda-forge)
   - pandas>=2.2
-  - scipy>=1.11
   - statsmodels>=0.14
   - matplotlib-base>=3.8
   - pyarrow>=15
@@ -33,7 +25,4 @@ dependencies:
   - pytest>=8.0
   - ruff>=0.5
   - mypy>=1.10
-  # Step 2 installs the heavy HF/model stack (datasets, transformers, torch,
-  # vllm) + the editable package via `uv pip install -e '.[dev]'`. They are
-  # mandatory — kept out of this file only so uv (not conda's slower pip) resolves
-  # them. conda already satisfies the scientific base above, so uv reuses it.
+  # Step 2, `uv pip install -e '.[dev]'`, adds vllm and the package itself.

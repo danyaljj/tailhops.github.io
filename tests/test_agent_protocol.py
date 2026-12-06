@@ -74,7 +74,7 @@ def test_no_results_still_renders_a_response():
 
 
 def test_the_search_system_prompt_extends_the_plain_reasoning_one():
-    from comptail.eval.runner import REASONING_SYSTEM
+    from comptail.eval.prompts import REASONING_SYSTEM
 
     assert SEARCH_SYSTEM.startswith(REASONING_SYSTEM)
     assert TOOL_NAME in SEARCH_SYSTEM

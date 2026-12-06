@@ -6,44 +6,30 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 import requests
 
 from comptail.config import (
-    ALIAS_MAX,
     WDQS_ENUM_TIMEOUT_S,
     WDQS_ENUM_URL,
-    WDQS_TIMEOUT_S,
-    WDQS_URL,
-    WDQS_USER_AGENT,
 )
 from comptail.data.naming import DEFAULT_SPLIT, check_node_names, slug_from_nodes
 from comptail.data.paths import items_path
 from comptail.data.schema import Entity, TwoHopItem
+from comptail.data.sparql import (
+    ENWIKI,
+    PREFIXES,
+    fetch_aliases,
+    is_bare_qid,
+    qid_from_uri,
+    run_sparql,
+    split_aliases,
+    value_of,
+)
 from comptail.data.split import dump_items
-
-_RETRY_STATUSES = {429, 500, 502, 503, 504}
-_MAX_RETRIES = 5
-_ENWIKI = "https://en.wikipedia.org/"
-# Past this query length, switch GET -> POST to stay under endpoint URI limits.
-_POST_THRESHOLD_CHARS = 2000
-# Bytes per streamed read when a caller is counting rows, big enough that the count costs nothing
-# and small enough that a bar moves several times a second.
-_STREAM_CHUNK_BYTES = 1 << 16
-# Entities per alias query: bounds the VALUES block independently of chain batch size.
-_ALIAS_CHUNK = 1500
-
-# Declared explicitly because QLever, unlike WDQS, does not predefine them.
-_PREFIXES = """PREFIX wd: <http://www.wikidata.org/entity/>
-PREFIX wdt: <http://www.wikidata.org/prop/direct/>
-PREFIX schema: <http://schema.org/>
-PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
-"""
 
 
 @dataclass(frozen=True)
@@ -117,15 +103,15 @@ class ChainSchema:
         r1 = f"  ?head wdt:{self.r1_pid} ?bridge .{r1_guard}"
         r2 = f"  ?bridge wdt:{self.r2_pid} ?answer .{r2_guard}"
         head_art = (
-            f"  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> ; "
+            f"  ?headArticle   schema:about ?head   ; schema:isPartOf <{ENWIKI}> ; "
             f"schema:name ?headTitle ."
         )
         bridge_art = (
-            f"  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> ; "
+            f"  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{ENWIKI}> ; "
             f"schema:name ?bridgeTitle ."
         )
         answer_art = (
-            f"  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> ; "
+            f"  ?answerArticle schema:about ?answer ; schema:isPartOf <{ENWIKI}> ; "
             f"schema:name ?answerTitle ."
         )
         if self.lead == "r1":
@@ -168,48 +154,18 @@ SCHEMAS = {s.key: s for s in (BIRTHPLACE_SCHEMA,)}
 
 
 # --- pure row -> item mapping (no network) -----------------------------------
-def _qid_from_uri(uri: str) -> str | None:
-    """`http://www.wikidata.org/entity/Q42` -> `Q42` (None if not an entity IRI)."""
-    tail = uri.rsplit("/", 1)[-1]
-    return tail if tail.startswith("Q") and tail[1:].isdigit() else None
-
-
-def _is_bare_qid(s: str) -> bool:
-    """True for a bare Wikidata id like ``Q42`` (no label, just the id string)."""
-    return bool(s) and s.startswith("Q") and s[1:].isdigit()
-
-
-def _aliases_from_altlabel(alt: str | None, canonical: str) -> tuple[str, ...]:
-    """Split the label service's comma-joined altLabel string into unique forms, capped at
-    ``ALIAS_MAX``.
-    """
-    if not alt:
-        return ()
-    seen: dict[str, None] = {}
-    for form in alt.split(", "):
-        form = form.strip()
-        if form and form != canonical:
-            seen.setdefault(form, None)
-    return tuple(seen)[:ALIAS_MAX]
-
-
-def _val(binding: dict, key: str) -> str | None:
-    cell = binding.get(key)
-    return cell.get("value") if cell else None
-
-
 def _entity_from_binding(binding: dict, prefix: str) -> Entity:
-    name = _val(binding, f"{prefix}Label") or ""
-    uri = _val(binding, prefix) or ""
-    title = _val(binding, f"{prefix}Title")
+    name = value_of(binding, f"{prefix}Label") or ""
+    uri = value_of(binding, prefix) or ""
+    title = value_of(binding, f"{prefix}Title")
     # Both endpoints can return a missing or bare-QID label, so fall back to the
     # reliably-bound enwiki title rather than leak "Where was Q42 born?" into a question.
-    if not name or _is_bare_qid(name):
+    if not name or is_bare_qid(name):
         name = title or name
     return Entity(
         name=name,
-        qid=_qid_from_uri(uri),
-        aliases=_aliases_from_altlabel(_val(binding, f"{prefix}AltLabel"), name),
+        qid=qid_from_uri(uri),
+        aliases=split_aliases(value_of(binding, f"{prefix}AltLabel"), name),
         wiki_title=title,
     )
 
@@ -238,10 +194,7 @@ def binding_to_item(binding: dict, schema: ChainSchema) -> TwoHopItem | None:
 
 
 def items_from_bindings(bindings: Iterable[dict], schema: ChainSchema) -> list[TwoHopItem]:
-    """Map rows to items de-duped on item_id, dropping any head or bridge with ambiguous (multi-
-    valued)
-    gold.
-    """
+    """Map rows to items de-duplicated on item_id, dropping any head or bridge with two golds."""
     from collections import defaultdict
 
     mapped: list[TwoHopItem] = []
@@ -266,101 +219,6 @@ def items_from_bindings(bindings: Iterable[dict], schema: ChainSchema) -> list[T
 
 
 # --- network -----------------------------------------------------------------
-def _count_rows(resp: requests.Response, row_key: str,
-                on_rows: Callable[[int], None]) -> str:
-    """Read a result body as it arrives, counting rows by the one variable every row binds, so a
-    long enumeration reports what it has fetched instead of nothing at all.
-    """
-    token = f'"{row_key}"'.encode()
-    # Counting starts after the result header, which names every selected variable and would
-    # otherwise read as one extra row.
-    marker = b'"bindings"'
-    chunks: list[bytes] = []
-    rows, tail, counting = 0, b"", False
-    for chunk in resp.iter_content(chunk_size=_STREAM_CHUNK_BYTES):
-        chunks.append(chunk)
-        # The carried tail is one byte SHORT of what is being looked for, so a token split across
-        # two chunks is counted once and one lying wholly inside the tail cannot be counted twice.
-        window = tail + chunk
-        if not counting:
-            at = window.find(marker)
-            if at < 0:
-                tail = window[-(len(marker) - 1):]
-                continue
-            counting = True
-            window = window[at + len(marker):]
-        rows += window.count(token)
-        tail = window[-(len(token) - 1):]
-        on_rows(rows)
-    return b"".join(chunks).decode("utf-8")
-
-
-def run_sparql(
-    query: str,
-    url: str = WDQS_URL,
-    user_agent: str = WDQS_USER_AGENT,
-    timeout_s: float = WDQS_TIMEOUT_S,
-    session: requests.Session | None = None,
-    retries: int = _MAX_RETRIES,
-    on_rows: Callable[[int], None] | None = None,
-    row_key: str = "",
-) -> list[dict]:
-    """Run a SPARQL SELECT and return the raw bindings, switching GET -> POST for long queries."""
-    import time
-
-    sess = session or requests.Session()
-    # Streaming exists only to count rows for a progress bar, so a caller that wants none takes
-    # exactly the request it always took.
-    stream = bool(on_rows and row_key)
-    headers = {"User-Agent": user_agent, "Accept": "application/sparql-results+json"}
-    post = len(query) > _POST_THRESHOLD_CHARS
-    backoff = 1.0
-    last_status = 0
-    for attempt in range(retries + 1):
-        # A heavy query can drop the socket, so treat that transport error as retryable.
-        try:
-            if post:
-                resp = sess.post(
-                    url, data={"query": query}, headers=headers, timeout=timeout_s, stream=stream
-                )
-            else:
-                resp = sess.get(
-                    url,
-                    params={"query": query, "format": "json"},
-                    headers=headers,
-                    timeout=timeout_s,
-                    stream=stream,
-                )
-        except requests.exceptions.RequestException:
-            if attempt >= retries:
-                raise
-            time.sleep(min(backoff, 30.0))
-            backoff = min(backoff * 2, 30.0)
-            continue
-        if resp.status_code not in _RETRY_STATUSES:
-            resp.raise_for_status()
-            # A slow query can return a truncated 200 whose body fails to parse; retry it, a
-            # half-decoded stream included, since UnicodeDecodeError is a ValueError.
-            try:
-                if stream and on_rows:
-                    body = _count_rows(resp, row_key, on_rows)
-                    return cast(list[dict], json.loads(body)["results"]["bindings"])
-                return cast(list[dict], resp.json()["results"]["bindings"])
-            except (ValueError, KeyError):
-                if attempt >= retries:
-                    raise
-                time.sleep(min(backoff, 30.0))
-                backoff = min(backoff * 2, 30.0)
-                continue
-        last_status = resp.status_code
-        if attempt < retries:
-            retry_after = resp.headers.get("Retry-After")
-            delay = float(retry_after) if retry_after else backoff
-            time.sleep(min(delay, 30.0))
-            backoff = min(backoff * 2, 30.0)
-    raise RuntimeError(f"WDQS returned {last_status} after {retries} retries")
-
-
 def build_items(
     schema: ChainSchema = BIRTHPLACE_SCHEMA,
     limit: int | None = None,
@@ -383,20 +241,20 @@ def _distinct_bridge_qids(
     head of the Zipf curve and ``limit`` is for smoke tests only.
     """
     tail = f"\nLIMIT {int(limit)}" if limit is not None else ""
-    query = _PREFIXES + f"""
+    query = PREFIXES + f"""
 SELECT DISTINCT ?bridge WHERE {{
   ?head wdt:{schema.r1_pid} ?bridge .
-  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> .
+  ?headArticle   schema:about ?head   ; schema:isPartOf <{ENWIKI}> .
   ?bridge wdt:{schema.r2_pid} ?answer .
-  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> .
-  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> .
+  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{ENWIKI}> .
+  ?answerArticle schema:about ?answer ; schema:isPartOf <{ENWIKI}> .
 }}{tail}
 """
     seen: dict[str, None] = {}
     for r in run_sparql(
         query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session
     ):
-        qid = _qid_from_uri(_val(r, "bridge") or "")
+        qid = qid_from_uri(value_of(r, "bridge") or "")
         if qid:
             seen.setdefault(qid, None)
     return list(seen)
@@ -424,49 +282,13 @@ SELECT ?head ?headLabel ?headAltLabel ?headTitle
 WHERE {{
   VALUES ?{anchor_var} {{ {values} }}
   ?head wdt:{schema.r1_pid} ?bridge .{r1_guard}
-  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> ; schema:name ?headTitle .
+  ?headArticle   schema:about ?head   ; schema:isPartOf <{ENWIKI}> ; schema:name ?headTitle .
   ?bridge wdt:{schema.r2_pid} ?answer .{r2_guard}
-  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> ; schema:name ?bridgeTitle .
-  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> ; schema:name ?answerTitle .
+  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{ENWIKI}> ; schema:name ?bridgeTitle .
+  ?answerArticle schema:about ?answer ; schema:isPartOf <{ENWIKI}> ; schema:name ?answerTitle .
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
 }}
 """
-
-
-def _alias_map_qlever(
-    qids: Iterable[str],
-    session: requests.Session | None,
-    on_batch: Callable[[int, int], None] | None = None,
-) -> dict[str, str]:
-    """``{qid: "alias1, alias2, …"}`` from QLever, queried per entity so aliases stay linear rather
-    than a cross product.
-    """
-    qids = list(qids)
-    out: dict[str, str] = {}
-    # The batch count is the caller's progress denominator, reported before the first query so a
-    # bar knows the size of the phase it is entering.
-    batches = -(-len(qids) // _ALIAS_CHUNK)
-    if on_batch:
-        on_batch(0, batches)
-    for n, i in enumerate(range(0, len(qids), _ALIAS_CHUNK), start=1):
-        chunk = qids[i : i + _ALIAS_CHUNK]
-        values = " ".join(f"wd:{q}" for q in chunk)
-        query = _PREFIXES + f"""
-SELECT ?e (GROUP_CONCAT(DISTINCT ?a; separator=", ") AS ?alt) WHERE {{
-  VALUES ?e {{ {values} }}
-  ?e skos:altLabel ?a . FILTER(LANG(?a) = "en")
-}} GROUP BY ?e
-"""
-        for r in run_sparql(
-            query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session
-        ):
-            qid = _qid_from_uri(_val(r, "e") or "")
-            alt = _val(r, "alt")
-            if qid and alt:
-                out[qid] = alt
-        if on_batch:
-            on_batch(n, batches)
-    return out
 
 
 def _chain_bindings_qlever(
@@ -474,17 +296,17 @@ def _chain_bindings_qlever(
 ) -> list[dict]:
     """Chain rows for a VALUES set of bridges, from QLever, restitched into WDQS's row shape."""
     values = " ".join(f"wd:{q}" for q in qids)
-    query = _PREFIXES + f"""
+    query = PREFIXES + f"""
 SELECT ?head ?headLabel ?headTitle
        ?bridge ?bridgeLabel ?bridgeTitle
        ?answer ?answerLabel ?answerTitle
 WHERE {{
   VALUES ?bridge {{ {values} }}
   ?head wdt:{schema.r1_pid} ?bridge .
-  ?headArticle   schema:about ?head   ; schema:isPartOf <{_ENWIKI}> ; schema:name ?headTitle .
+  ?headArticle   schema:about ?head   ; schema:isPartOf <{ENWIKI}> ; schema:name ?headTitle .
   ?bridge wdt:{schema.r2_pid} ?answer .
-  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{_ENWIKI}> ; schema:name ?bridgeTitle .
-  ?answerArticle schema:about ?answer ; schema:isPartOf <{_ENWIKI}> ; schema:name ?answerTitle .
+  ?bridgeArticle schema:about ?bridge ; schema:isPartOf <{ENWIKI}> ; schema:name ?bridgeTitle .
+  ?answerArticle schema:about ?answer ; schema:isPartOf <{ENWIKI}> ; schema:name ?answerTitle .
   OPTIONAL {{ ?head   rdfs:label ?headLabel   . FILTER(LANG(?headLabel)   = "en") }}
   OPTIONAL {{ ?bridge rdfs:label ?bridgeLabel . FILTER(LANG(?bridgeLabel) = "en") }}
   OPTIONAL {{ ?answer rdfs:label ?answerLabel . FILTER(LANG(?answerLabel) = "en") }}
@@ -496,12 +318,12 @@ WHERE {{
         qid
         for r in rows
         for p in ("head", "bridge", "answer")
-        if (qid := _qid_from_uri(_val(r, p) or ""))
+        if (qid := qid_from_uri(value_of(r, p) or ""))
     }
-    aliases = _alias_map_qlever(ents, session)
+    aliases = fetch_aliases(ents, session)
     for r in rows:
         for p in ("head", "bridge", "answer"):
-            qid = _qid_from_uri(_val(r, p) or "")
+            qid = qid_from_uri(value_of(r, p) or "")
             if qid and qid in aliases:
                 r[f"{p}AltLabel"] = {"type": "literal", "value": aliases[qid]}
     return rows

@@ -18,8 +18,8 @@ from pathlib import Path
 import requests
 
 from comptail.config import WDQS_ENUM_TIMEOUT_S, WDQS_ENUM_URL
-from comptail.data import qlimit, relgraph
-from comptail.data.templated import _PREFIXES, _val, run_sparql
+from comptail.data import relgraph
+from comptail.data.sparql import ENWIKI, PREFIXES, run_sparql, value_of
 
 HEADS_CSV = relgraph.RELGRAPH_DIR / "metapath_heads.csv"
 EDGES_CSV = relgraph.RELGRAPH_DIR / "metapath_edges.csv"
@@ -54,7 +54,6 @@ PRUNE_HOPS = 5
 DEEP_BATCH = 100
 
 _WDT = "http://www.wikidata.org/prop/direct/"
-_ENWIKI = "<https://en.wikipedia.org/>"
 
 
 @dataclass(frozen=True)
@@ -131,15 +130,14 @@ def head_classes(sizes: dict[str, int], n: int, *, min_size: int = MIN_CLASS_SIZ
 
 def _class_where(qid: str) -> str:
     return (f"  ?n0 wdt:P31 wd:{qid} .\n"
-            f"  ?a0 schema:about ?n0 ; schema:isPartOf {_ENWIKI} ; schema:name ?t .")
+            f"  ?a0 schema:about ?n0 ; schema:isPartOf <{ENWIKI}> ; schema:name ?t .")
 
 
 def class_extent(qid: str, session: requests.Session | None = None) -> int:
     """How many of a class' members have an enwiki article, which is what the offsets span."""
-    q = (f"{_PREFIXES}\nSELECT (COUNT(DISTINCT ?n0) AS ?c)\nWHERE {{\n{_class_where(qid)}\n}}\n")
-    qlimit.acquire()
+    q = (f"{PREFIXES}\nSELECT (COUNT(DISTINCT ?n0) AS ?c)\nWHERE {{\n{_class_where(qid)}\n}}\n")
     rows = run_sparql(q, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
-    return int(_val(rows[0], "c") or 0) if rows else 0
+    return int(value_of(rows[0], "c") or 0) if rows else 0
 
 
 def sample_class(qid: str, n: int, session: requests.Session | None = None,
@@ -153,12 +151,11 @@ def sample_class(qid: str, n: int, session: requests.Session | None = None,
     for b in range(offsets):
         offset = round(b * span / max(offsets - 1, 1))
         q = (
-            f"{_PREFIXES}\nSELECT DISTINCT ?t ?n0\nWHERE {{\n{_class_where(qid)}\n}}\n"
+            f"{PREFIXES}\nSELECT DISTINCT ?t ?n0\nWHERE {{\n{_class_where(qid)}\n}}\n"
             f"LIMIT {per} OFFSET {offset}\n"
         )
-        qlimit.acquire()
         for row in run_sparql(q, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session):
-            if qid0 := _qid(_val(row, "n0") or ""):
+            if qid0 := _qid(value_of(row, "n0") or ""):
                 out.append(qid0)
     return out
 
@@ -279,10 +276,10 @@ def walk_query(qids: Sequence[str], hops: int, *, literal: bool,
         if last and literal:
             lines.append(f"  FILTER(isLiteral(?n{i}))")
         elif i in wants:
-            lines.append(f"  ?a{i} schema:about ?n{i} ; schema:isPartOf {_ENWIKI} .")
+            lines.append(f"  ?a{i} schema:about ?n{i} ; schema:isPartOf <{ENWIKI}> .")
     body = "\n".join(lines)
     return (
-        f"{_PREFIXES}\nSELECT {sel} (COUNT(*) AS ?support) (COUNT(DISTINCT ?n0) AS ?heads) "
+        f"{PREFIXES}\nSELECT {sel} (COUNT(*) AS ?support) (COUNT(DISTINCT ?n0) AS ?heads) "
         f"(COUNT(DISTINCT ?n{hops}) AS ?answers)\nWHERE {{\n{body}\n}}\nGROUP BY {sel}\n"
     )
 
@@ -297,14 +294,13 @@ def walk_batch(heads: Sequence[Head], hops: int, *, literal: bool,
         return []
     stamp = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     qids = [h.qid for h in heads]
-    qlimit.acquire()
     rows = run_sparql(walk_query(qids, hops, literal=literal, prefixes=prefixes,
                                  sitelink_nodes=sitelink_nodes),
                       url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S, session=session)
     joins = "all" if not sitelink_nodes else "+".join(str(i) for i in sorted(sitelink_nodes))
     out = []
     for row in rows:
-        iris = [_val(row, f"p{i}") or "" for i in range(1, hops + 1)]
+        iris = [value_of(row, f"p{i}") or "" for i in range(1, hops + 1)]
         if not all(p.startswith(_WDT) for p in iris):
             continue
         pids = [p[len(_WDT):] for p in iris]
@@ -317,8 +313,8 @@ def walk_batch(heads: Sequence[Head], hops: int, *, literal: bool,
         dt = end.datatype if end is not None else ""
         out.append(Metapath(
             relations=">".join(pids), head_class=heads[0].head_class,
-            support=int(_val(row, "support") or 0), heads=int(_val(row, "heads") or 0),
-            answers=int(_val(row, "answers") or 0),
+            support=int(value_of(row, "support") or 0), heads=int(value_of(row, "heads") or 0),
+            answers=int(value_of(row, "answers") or 0),
             terminal_dt=dt if literal else "",
             sampled_heads=len(heads), measured_at=stamp, sitelinks=joins,
         ))
@@ -508,8 +504,6 @@ def _walk(job: tuple[list[Head], int, bool, tuple[tuple[str, ...], ...],
     except Exception as exc:  # noqa: BLE001 — a failed batch is a gap in a sample, not an abort
         print(f"[metapath] batch failed at {hops} hops: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
-        if "429" in str(exc):
-            qlimit.penalize()
         return []
 
 
@@ -671,6 +665,9 @@ def main() -> None:
     ap.add_argument("stage", choices=["sample", "walk", "count", "top", "extents"])
     ap.add_argument("--n", type=int, default=50_000, help="heads to draw in total")
     ap.add_argument("--classes", type=int, default=100, help="head classes to stratify over")
+    ap.add_argument("--class-file", type=Path, default=None,
+                    help="a file of class QIDs, one per line, to stratify over instead of the "
+                         "largest --classes")
     ap.add_argument("--stratify", choices=["class"], default="class",
                     help="how heads are drawn, class being free of the popularity axis entirely")
     ap.add_argument("--hops", type=int, default=2, help="how deep the walk goes")
@@ -708,6 +705,11 @@ def main() -> None:
         sizes = relgraph.load_classes()
         if not sizes:
             sys.exit(f"no class sizes at {relgraph.CLASSES_CSV}; run relgraph's class pass first")
+        if args.class_file:
+            # An explicit list replaces the size ranking, e.g. to aim a draw at the tail's classes.
+            wanted = {ln.split(",")[0].strip() for ln in args.class_file.read_text().splitlines()}
+            sizes = {q: max(n, MIN_CLASS_SIZE) for q, n in sizes.items() if q in wanted}
+            args.classes = len(sizes)
         heads = draw_heads(sizes, n_classes=args.classes, workers=args.workers,
                            per_class=max(1, args.n // max(args.classes, 1)))
         print(f"wrote {save_heads(heads, args.out or HEADS_CSV):,} heads over "

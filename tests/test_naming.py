@@ -2,7 +2,6 @@
 
 import pytest
 
-from comptail.data import CHAIN_SPLITS, SPLITS, is_chain_split
 from comptail.data.chains import CHAIN_SPECS, ChainSpec
 from comptail.data.naming import (
     LEGACY_SLUGS,
@@ -12,7 +11,7 @@ from comptail.data.naming import (
     slug_from_nodes,
     variant_of,
 )
-from comptail.data.paths import freq_table_path, items_path, out_path_for, pool_dir
+from comptail.data.paths import freq_table_path, items_path, pool_dir
 from comptail.data.templated import SCHEMAS
 
 POOLS = {**SCHEMAS, **CHAIN_SPECS}
@@ -77,23 +76,12 @@ def test_artifacts_sort_by_hop_then_pool():
     )
 
 
-def test_the_sweep_tree_mirrors_the_hop_sort():
-    path = out_path_for("work_author_school_year", "vllm", "Qwen/Qwen3.5-9B", "high")
-    assert path.parts[-5:-3] == ("3-hop", "work_author_school_year")
-
-
 @pytest.mark.parametrize("old,new", sorted(LEGACY_SLUGS.items()))
 def test_a_retired_slug_fails_loudly_and_names_its_replacement(old, new):
     with pytest.raises(SystemExit, match=new):
         check_not_legacy(old)
     with pytest.raises(SystemExit, match="rename"):
         items_path(f"{old}_stratified")
-
-
-def test_the_registries_agree_on_which_reader_a_slug_needs():
-    assert is_chain_split("work_author_school_year_stratified")
-    assert not is_chain_split("work_author_birthplace_stratified")
-    assert set(SPLITS) & set(CHAIN_SPLITS) == set()
 
 
 def test_no_two_pools_claim_one_slug():

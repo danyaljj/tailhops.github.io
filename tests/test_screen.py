@@ -134,7 +134,7 @@ def test_pool_size_reads_hop_zeros_true_out_degree_not_a_completed_chain(monkeyp
     # 0's true degree is queried unjoined against the head population instead.
     spec = CHAIN_SPECS["film_director_birthplace"]
     seen = []
-    monkeypatch.setattr(screen, "_ask", lambda q, session=None: seen.append(q) or
+    monkeypatch.setattr(screen, "_ask", lambda q, *a, **kw: seen.append(q) or
                         [{"heads": {"value": "0"}, "pool": {"value": "0"}}])
     screen.pool_size(spec)
     (query,) = seen

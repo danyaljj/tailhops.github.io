@@ -594,7 +594,7 @@ def test_the_shipped_specs_are_unchanged_by_the_new_field():
             assert spec.sitelink_indices == tuple(range(spec.n_entity_nodes))
 
 
-# --- the whole build, which the CLI and the webapp both run through -------------
+# --- the whole build ------------------------------------------------------------
 def _build_rows():
     """Four invention rows: one clean, one eponymous, one discovered, one repeat of the clean."""
     return [
@@ -727,5 +727,33 @@ def test_a_screen_that_removed_nothing_names_no_example(monkeypatch):
     monkeypatch.setattr(chains, "fetch_rows",
                         lambda *a, **k: [_row("Zipper", "Whitcomb Judson", "Knox", "1837-01-01")])
     monkeypatch.setattr(chains, "discovered_head_qids", lambda *a, **k: set())
+    monkeypatch.setattr(chains, "true_ambiguous_hops", lambda *a, **k: {})
     build = chains.build_pool(INVENTION_SCHOOL_SPEC)
     assert not any(line.endswith("e.g. ") for line in build.lines)
+
+
+def test_staged_enumeration_can_be_forced_below_the_node_count_heuristic(monkeypatch):
+    from comptail.data import chains
+    from comptail.data.chains import CHAIN_SPECS
+
+    spec = CHAIN_SPECS["film_director_birthplace"]
+    assert spec.n_entity_nodes <= chains.STAGED_FETCH_ENTITY_NODES
+    called = []
+    monkeypatch.setattr(chains, "fetch_rows_staged",
+                        lambda s, limit=None, session=None: called.append("staged") or [])
+    monkeypatch.setattr(chains, "run_sparql", lambda *a, **kw: called.append("one-query") or [])
+    chains.fetch_rows(spec, staged=True)
+    assert called == ["staged"]
+
+
+def test_the_node_count_heuristic_still_decides_when_nothing_is_forced(monkeypatch):
+    from comptail.data import chains
+    from comptail.data.chains import CHAIN_SPECS
+
+    spec = CHAIN_SPECS["film_director_birthplace"]
+    called = []
+    monkeypatch.setattr(chains, "fetch_rows_staged",
+                        lambda s, limit=None, session=None: called.append("staged") or [])
+    monkeypatch.setattr(chains, "run_sparql", lambda *a, **kw: called.append("one-query") or [])
+    chains.fetch_rows(spec)
+    assert "staged" not in called
