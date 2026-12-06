@@ -7,7 +7,7 @@ import fcntl
 import json
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -382,7 +382,7 @@ def _halted_run(tmp_path):
         json.dumps({"search_region": "us-en", "search_backend": "yahoo"})
     )
     write_halt(out, Verdict("low_relevance", 1000.0, "d"), "0")
-    stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()  # noqa: E731
+    stamp = lambda t: datetime.fromtimestamp(t, UTC).isoformat()  # noqa: E731
     results_path(out, "none", 0).write_text("".join(
         json.dumps({"item_id": i, "timestamp": stamp(t)}) + "\n"
         for i, t in (("before", 999.0), ("after", 1001.0))

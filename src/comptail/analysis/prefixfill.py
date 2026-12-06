@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -75,7 +75,7 @@ def build(out: Path = OUT) -> Path:
     cells.to_csv(out / "cells.csv")
     (out / "design.json").write_text(json.dumps({
         "kind": "bucket", "variant": "prefix_fill",
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "base": str(BASE.relative_to(DATA_DIR.parent)),
         "candidates": str(FRESH.relative_to(DATA_DIR.parent)),
         "window": WINDOW, "cap": CAP, "seed": SEED,

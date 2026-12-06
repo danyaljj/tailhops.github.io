@@ -8,7 +8,7 @@ import argparse
 import json
 import random
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -130,7 +130,7 @@ def build(seed: int = 0, cap: int = 250, root: Path = ROOT, window: tuple[int, i
     sample.to_csv(target / "items.csv", index=False)
     (target / "design.json").write_text(json.dumps({
         "pool": str(POOL.relative_to(DATA_DIR.parent)),
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "params": {"seed": seed, "items_per_bucket": cap, "window": list(window)},
         "sampling": "Distinct native and prefix questions; capped equal-chain allocation, "
                     "uniform within chain; skip cells below cap; prefix's own node popularity.",

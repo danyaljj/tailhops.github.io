@@ -6,7 +6,7 @@ import argparse
 import json
 import shutil
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -251,7 +251,7 @@ def build(out: Path) -> None:
     if out.exists():
         raise SystemExit(f"{out} exists; remove it or pick another --out")
     out.mkdir(parents=True)
-    stats = {"window": WINDOW, "built": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    stats = {"window": WINDOW, "built": datetime.now(UTC).isoformat(timespec="seconds")}
     rows = eval_rows()
     wanted = {n["qid"] for r in rows for n in r["nodes"] if n["qid"] is not None}
     corpus_stats, views_of, conflicts = build_corpus(out, wanted)

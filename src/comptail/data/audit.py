@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -909,7 +909,7 @@ def run(out_dir: Path, workers: int, graph: bool, redirects: Path | None,
     thresholds = {k: v for k, v in globals().items()
                   if k.isupper() and isinstance(v, (int, float)) and not isinstance(v, bool)}
     (out_dir / "audit.meta.json").write_text(json.dumps({
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "item_files": len(tasks), "graph": graph, "endpoint": WDQS_ENUM_URL if graph else "",
         "redirects": str(redirects or ""), "thresholds": thresholds,
         "max_top1_answer_share": MAX_TOP1_ANSWER_SHARE, "min_answer_entropy": MIN_ANSWER_ENTROPY,

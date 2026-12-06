@@ -14,7 +14,7 @@ import signal
 import socket
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -112,7 +112,7 @@ def score_output(item: dict[str, Any], effort: str, output: Any, close_id: int,
         "text": gen.text, "reasoning": trace, "reasoning_tokens": reason_tokens,
         "output_tokens": len(tokens), "prompt_tokens": len(output.prompt_token_ids),
         "finish_reason": gen.finish_reason, "trace_closed": bool(closed),
-        "answer_complete": complete, "timestamp": datetime.now(timezone.utc).isoformat(),
+        "answer_complete": complete, "timestamp": datetime.now(UTC).isoformat(),
         "job_id": os.environ.get("SLURM_JOB_ID"), **timing(output.metrics),
     }
 

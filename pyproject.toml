@@ -3,7 +3,7 @@ name = "comptail"
 version = "0.1.0"
 description = "TailHop: multi-hop questions over Wikidata chains, binned by Wikipedia pageviews, to measure where composition fails."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = [
     "requests>=2.31",        # the QLever endpoint and the pageview API
@@ -13,15 +13,18 @@ dependencies = [
     "statsmodels>=0.14",     # the logistic model in the figures
     "matplotlib>=3.8",
     "tqdm>=4.66",
-    "vllm>=0.5",             # the open-weights runs
+    "vllm>=0.24,<0.34; sys_platform == 'linux'",  # Linux and CUDA only
     "httpx>=0.27",           # the GPT-6-Astra gateway run
     "python-dotenv>=1.0",    # gateway and search keys from .env
-    "ddgs>=9.0",             # web search for the open-book runs
+    "ddgs>=9.16,<9.17",      # web search; health.py wraps a private ddgs function
     "huggingface_hub>=0.23",
 ]
 
 [project.optional-dependencies]
 release = ["datasets>=2.19"]  # only to check the published dataset loads
+
+# Installed by `uv sync` along with the project.
+[dependency-groups]
 dev = [
     "pytest>=8.0",
     "ruff>=0.5",
@@ -43,7 +46,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 packages = ["comptail"]
 ignore_missing_imports = true
 

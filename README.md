@@ -30,12 +30,17 @@ measure of rarity independent of the outcome it explains.
 
 ## Setup
 
+Everything installs with [uv](https://docs.astral.sh/uv/), from the versions pinned in `uv.lock`:
+
 ```bash
-conda env create -f environment.yml
-conda activate comptail
-uv pip install -e '.[dev]'     # vLLM needs Linux and CUDA
-pytest
+curl -LsSf https://astral.sh/uv/install.sh | sh   # if uv is not installed yet
+uv sync                                            # Python 3.12 and every dependency, in .venv
+uv run pytest
 ```
+
+vLLM is installed on Linux only, and the model runs need a CUDA GPU; everything else runs anywhere.
+Prefix any command below with `uv run`, or activate the environment with
+`source .venv/bin/activate`.
 
 Building splits needs a local [QLever](https://github.com/ad-freiburg/qlever) index of the
 Wikidata truthy dump, with the enwiki sitelinks that dump omits added by

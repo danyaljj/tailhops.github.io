@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -202,7 +202,7 @@ def run_reduce(out: Path) -> Path:
     path = out / "prefix_grid.csv"
     cells.to_csv(path, index=False)
     (out / "prefix_grid.meta.json").write_text(json.dumps({
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), **stats,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"), **stats,
         "skipped": [s for p in sorted(out.glob("part-*.skipped.json"))
                     for s in json.loads(p.read_text())],
         "axis": "pv_geomean over the prefix's own nodes 0..depth, each floored at 1",

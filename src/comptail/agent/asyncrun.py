@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -282,7 +282,7 @@ def build_row(episode: OpenEpisode, config_hash: str) -> dict[str, Any]:
         "n_search_empty": sum(not s["results"] for s in real),
         "gold_in_snippets": any(s["gold_in_snippets"] for s in real),
         "turns": episode.turns, "searches": episode.searches,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "job_id": os.environ.get("SLURM_JOB_ID"),
         "source_item": item.get("source_item"), "native": item.get("native"),
     }

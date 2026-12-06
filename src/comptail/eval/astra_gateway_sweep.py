@@ -10,7 +10,7 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -152,7 +152,7 @@ def score_row(
         "prompt_sha256": hashlib.sha256(item["prompt"].encode()).hexdigest(), "answer": answer,
         "correct_full": complete and is_correct(answer, item["golds"]),
         "tools_used": parsed["tools"], "answer_complete": complete, "request_seconds": seconds,
-        "timestamp": datetime.now(timezone.utc).isoformat(), "source_item": item["source_item"],
+        "timestamp": datetime.now(UTC).isoformat(), "source_item": item["source_item"],
         "native": item["native"], "shard": item["shard"],
         **{k: parsed[k] for k in (
             "text", "reasoning", "status", "incomplete_reason", "reasoning_tokens",

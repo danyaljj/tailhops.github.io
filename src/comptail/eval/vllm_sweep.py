@@ -16,7 +16,7 @@ import socket
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from statistics import median
@@ -106,7 +106,7 @@ def score_output(fmt: ChatFormat, item: dict[str, Any], effort: str, output: Any
         "text": gen.text, "reasoning": reasoning, "reasoning_tokens": reason_tokens,
         "output_tokens": len(tokens), "prompt_tokens": len(output.prompt_token_ids),
         "finish_reason": gen.finish_reason, "trace_closed": reason_tokens < len(tokens),
-        "answer_complete": complete, "timestamp": datetime.now(timezone.utc).isoformat(),
+        "answer_complete": complete, "timestamp": datetime.now(UTC).isoformat(),
         "job_id": os.environ.get("SLURM_JOB_ID"), "source_item": item["source_item"],
         "native": item["native"], "shard": item["shard"], **timing(output.metrics),
     }
