@@ -92,7 +92,7 @@ PAGEVIEWS_MIN_INTERVAL_S = float(os.environ.get("COMPTAIL_PAGEVIEWS_MIN_INTERVAL
 # raises rather than silently reaching Wikimedia; set to "0" to allow the live fallback.
 PAGEVIEWS_OFFLINE = os.environ.get("COMPTAIL_PAGEVIEWS_OFFLINE", "1") != "0"
 
-# The graph: a local QLever index of the Wikidata truthy dump (see scripts/qlever_build.sh).
+# The graph: a local QLever index of the Wikidata truthy dump.
 WDQS_URL = os.environ.get("COMPTAIL_WDQS_URL", "http://localhost:7001")
 WDQS_TIMEOUT_S = float(os.environ.get("COMPTAIL_WDQS_TIMEOUT", "120"))
 WDQS_USER_AGENT = USER_AGENT

@@ -22,7 +22,6 @@ Questions run from 2 to 12 hops and span six decades of pageviews (10² to 10⁷
 | `src/comptail/eval/` | Closed-book runs: the frozen prompts, scoring, and one sweep per model (Qwen3.8-27B, gpt-oss-20b, Muse-Glimmer-30B, GPT-6-Astra) plus the ten-hop prefix ladder |
 | `src/comptail/agent/` | The open-book condition: a web-search tool, its cache and a check that search has not silently degraded |
 | `src/comptail/figures/` | Every figure in the paper, one function each |
-| `scripts/` | Slurm job files, and the QLever build script |
 | `tests/` | The offline test suite |
 
 Two packages never import each other: `freq/` produces the popularity axis and `eval/` the
@@ -38,9 +37,11 @@ uv pip install -e '.[dev]'     # vLLM needs Linux and CUDA
 pytest
 ```
 
-Building splits needs a local QLever index (`bash scripts/qlever_build.sh all`, a few hours and
-71 GB of downloads) and the pageview dumps (`sbatch scripts/build_pvdump.slurm`). Everything else
-reads files those two produce.
+Building splits needs a local [QLever](https://github.com/ad-freiburg/qlever) index of the
+Wikidata truthy dump, with the enwiki sitelinks that dump omits added by
+`python -m comptail.data.localdb`, and the pageview dumps
+(`python -m comptail.freq.pvdump fetch`, then `merge` and `load`). Everything else reads files
+those two produce.
 
 ## Reproducing the paper
 
@@ -48,9 +49,9 @@ reads files those two produce.
 python -m comptail.analysis.prefixdesign            # draw the evaluation set
 python -m comptail.analysis.prefixfill build        # top up cells left short after re-binning
 python -m comptail.eval.qwen_sweep --prepare        # freeze one prompt per question
-sbatch scripts/qwen.slurm                           # answer them, four effort levels
-sbatch scripts/gptoss.slurm                         # the same prompts on other models
-sbatch scripts/glimmer.slurm
+python -m comptail.eval.qwen_sweep --shard 0        # answer one shard, four effort levels
+python -m comptail.eval.gptoss_sweep --shard 0      # the same prompts on other models
+python -m comptail.eval.glimmer_sweep --shard 0
 python -m comptail.figures                          # every figure into figures/
 python -m comptail.figures accuracy_vs_popularity   # or just one
 ```
