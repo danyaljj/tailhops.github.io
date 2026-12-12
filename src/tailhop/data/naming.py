@@ -1,0 +1,109 @@
+"""The one definition of a split slug — the chain's node names joined by underscore, so the
+name states the chain and its token count states the hop count.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+
+# Variant subsets a pool carries on top of itself, longest first so `_stratified_mini` wins.
+VARIANT_SUFFIXES: tuple[str, ...] = ("_stratified_mini", "_stratified", "_sample", "_mini")
+# Words a node may not be named, since a slug ending in one is read as a variant of a smaller pool.
+RESERVED_TOKENS = frozenset({"stratified", "sample", "mini"})
+# A node name is one lowercase token, because an underscore inside one would inflate the hop count.
+_NODE_TOKEN = re.compile(r"^[a-z][a-z0-9]*$")
+
+# Slugs retired on 2026-08-13, mapped to their replacement so a stale command fails readably.
+LEGACY_SLUGS: dict[str, str] = {
+    "wd_birthplace": "work_author_birthplace",
+    "wd_film_director_birthplace": "film_director_birthplace",
+    "wd_work_alma_mater": "work_author_school",
+    "wd_asteroid_school": "asteroid_discoverer_school_year",
+    "wd_building_architect": "building_architect_school_year",
+    "wd_invention_school": "invention_inventor_school_year",
+    "wd_work_school": "work_author_school_year",
+    "wd_birthplace_capital": "work_author_birthplace_capital",
+}
+
+# The pool every stage defaults to, still the chain the study was built on.
+DEFAULT_SPLIT = "work_author_birthplace"
+
+# What an unregistered slug too short to state its own shape is assumed to be.
+_DEFAULT_HOPS = 2
+
+
+def slug_from_nodes(node_names: Sequence[str]) -> str:
+    """A pool's slug — its node names in chain order, e.g. `work_author_birthplace_capital`."""
+    return "_".join(node_names)
+
+
+def check_node_names(key: str, node_names: Sequence[str]) -> None:
+    """Raise unless every node name is a single unreserved lowercase token, which is what makes
+    `n_hops` readable off the slug.
+    """
+    for name in node_names:
+        if not _NODE_TOKEN.match(name):
+            raise ValueError(
+                f"{key}: node name {name!r} must be one lowercase token (no underscore), or the "
+                f"split slug cannot state its own hop count"
+            )
+        if name in RESERVED_TOKENS:
+            raise ValueError(
+                f"{key}: node name {name!r} is a reserved variant suffix, so "
+                f"{slug_from_nodes(node_names)!r} would read as a subset of a smaller pool"
+            )
+
+
+def variant_of(split: str) -> str | None:
+    """The subset a split is, e.g. `stratified`, or None when it is the whole pool."""
+    for suffix in VARIANT_SUFFIXES:
+        if split.endswith(suffix):
+            return suffix.lstrip("_")
+    return None
+
+
+def base_split(split: str) -> str:
+    """The pool a `_stratified` / `_sample` / `_mini` subset was drawn from."""
+    for suffix in VARIANT_SUFFIXES:
+        if split.endswith(suffix):
+            return split[: -len(suffix)]
+    return split
+
+
+def _pool_hops() -> dict[str, int]:
+    """Every registered pool's hop count, imported late so `config` and the specs can use this."""
+    from tailhop.data.chains import CHAIN_SPECS
+    from tailhop.data.templated import SCHEMAS
+
+    hops = {key: spec.n_hops for key, spec in CHAIN_SPECS.items()}
+    return {**{key: 2 for key in SCHEMAS}, **hops}
+
+
+def n_hops(split: str) -> int:
+    """How many hops the composed question spans, from the registry when known and from the slug's
+    token count otherwise.
+    """
+    base = base_split(split)
+    known = _pool_hops().get(base)
+    if known is not None:
+        return known
+    tokens = base.split("_")
+    return len(tokens) - 1 if len(tokens) >= 3 else _DEFAULT_HOPS
+
+
+def hop_dir(split: str) -> str:
+    """The directory a split's artifacts sort into, e.g. `3-hop`."""
+    return f"{n_hops(split)}-hop"
+
+
+def check_not_legacy(split: str) -> None:
+    """Raise on a slug retired by the 2026-08-13 rename, naming its replacement."""
+    base = base_split(split)
+    if base in LEGACY_SLUGS:
+        new = LEGACY_SLUGS[base] + (f"_{variant_of(split)}" if variant_of(split) else "")
+        raise SystemExit(
+            f"'{split}' was renamed to '{new}' on 2026-08-13, when split slugs became the "
+            f"chain's node names; migrate existing artifacts with "
+            f"`python -m tailhop.data.rename --apply`"
+        )

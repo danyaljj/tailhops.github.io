@@ -7,8 +7,8 @@ import time
 import pytest
 from ddgs.exceptions import RatelimitException, TimeoutException
 
-from comptail.agent.cache import SearchCache
-from comptail.agent.provider import (
+from tailhop.agent.cache import SearchCache
+from tailhop.agent.provider import (
     DDGSProvider,
     SearchError,
     SearchQuotaError,

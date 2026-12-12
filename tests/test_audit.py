@@ -9,7 +9,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from comptail.data import audit
+from tailhop.data import audit
 
 
 def test_first_revisit_finds_a_non_adjacent_return_and_skips_literals():

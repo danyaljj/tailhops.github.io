@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from comptail.agent.cache import SearchCache
-from comptail.agent.provider import DDGSProvider
+from tailhop.agent.cache import SearchCache
+from tailhop.agent.provider import DDGSProvider
 
 pytestmark = pytest.mark.network
 

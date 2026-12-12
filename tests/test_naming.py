@@ -2,8 +2,8 @@
 
 import pytest
 
-from comptail.data.chains import CHAIN_SPECS, ChainSpec
-from comptail.data.naming import (
+from tailhop.data.chains import CHAIN_SPECS, ChainSpec
+from tailhop.data.naming import (
     LEGACY_SLUGS,
     base_split,
     check_not_legacy,
@@ -11,8 +11,8 @@ from comptail.data.naming import (
     slug_from_nodes,
     variant_of,
 )
-from comptail.data.paths import freq_table_path, items_path, pool_dir
-from comptail.data.templated import SCHEMAS
+from tailhop.data.paths import freq_table_path, items_path, pool_dir
+from tailhop.data.templated import SCHEMAS
 
 POOLS = {**SCHEMAS, **CHAIN_SPECS}
 

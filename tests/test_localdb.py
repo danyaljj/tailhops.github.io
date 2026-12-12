@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gzip
 
-from comptail.data import localdb
+from tailhop.data import localdb
 
 HEADER = """-- MySQL dump
 CREATE TABLE `wb_items_per_site` (

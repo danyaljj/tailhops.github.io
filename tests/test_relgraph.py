@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from comptail.data import relgraph
-from comptail.data.chains import CHAIN_SPECS
-from comptail.data.relgraph import (
+from tailhop.data import relgraph
+from tailhop.data.chains import CHAIN_SPECS
+from tailhop.data.relgraph import (
     MIN_EST_POOL_FOR_EXTENSION,
     PHRASINGS,
     ChainTerms,

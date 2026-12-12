@@ -6,7 +6,7 @@ from dataclasses import fields
 
 import pytest
 
-from comptail.data import metapath, relgraph
+from tailhop.data import metapath, relgraph
 
 
 def _prop(pid, dt="WikibaseItem", label=""):
@@ -98,8 +98,8 @@ def test_a_path_is_summed_across_the_disjoint_head_batches_it_was_seen_in():
 
 def test_the_class_stratified_draw_needs_no_pageview_client():
     """The default stratification is free of `freq/` entirely, so no axis is selected on."""
-    assert "comptail.freq" not in str(sys.modules.get("comptail.data.metapath", ""))
-    assert not any(n.startswith("comptail.freq") for n in vars(metapath) if not n.startswith("_"))
+    assert "tailhop.freq" not in str(sys.modules.get("tailhop.data.metapath", ""))
+    assert not any(n.startswith("tailhop.freq") for n in vars(metapath) if not n.startswith("_"))
     sizes = {"Q5": 9_000_000, "Q11424": 400_000, "Q_tiny": 12, "not_a_class": 10 ** 9}
     assert metapath.head_classes(sizes, 0) == ["Q5", "Q11424"]
     assert metapath.head_classes(sizes, 1) == ["Q5"]

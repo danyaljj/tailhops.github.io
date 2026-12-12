@@ -2,8 +2,8 @@
 
 import json
 
-from comptail.data.schema import Entity, TwoHopItem
-from comptail.data.split import dump_items, item_from_dict, item_to_dict, load_items
+from tailhop.data.schema import Entity, TwoHopItem
+from tailhop.data.split import dump_items, item_from_dict, item_to_dict, load_items
 
 
 def _sample():

@@ -2,8 +2,8 @@
 
 import pandas as pd
 
-from comptail.data.schema import Entity, TwoHopItem
-from comptail.freq.pvtable import FIELDNAMES, build_row, build_table
+from tailhop.data.schema import Entity, TwoHopItem
+from tailhop.freq.pvtable import FIELDNAMES, build_row, build_table
 
 
 class FakeViews:
@@ -73,8 +73,8 @@ class FakeClient(FakeViews):
 
 
 def _frozen_split(root):
-    from comptail.data.paths import items_path
-    from comptail.data.split import dump_items
+    from tailhop.data.paths import items_path
+    from tailhop.data.split import dump_items
 
     split = "work_author_birthplace"
     dump_items([_item("1"), _item("2")], items_path(split, create=True, root=root))
@@ -82,7 +82,7 @@ def _frozen_split(root):
 
 
 def test_window_conflict_reads_the_sidecar(tmp_path):
-    from comptail.freq.pvtable import window_conflict
+    from tailhop.freq.pvtable import window_conflict
 
     base = tmp_path / "freq_table"
     assert window_conflict(base, "202501-202610") is None
@@ -94,8 +94,8 @@ def test_window_conflict_reads_the_sidecar(tmp_path):
 def test_rebuild_to_out_root_leaves_the_frozen_table_alone(tmp_path):
     import json
 
-    from comptail.data.paths import freq_table_base
-    from comptail.freq.pvtable import rebuild
+    from tailhop.data.paths import freq_table_base
+    from tailhop.freq.pvtable import rebuild
 
     data, out = tmp_path / "data", tmp_path / "out"
     split = _frozen_split(data)
@@ -113,8 +113,8 @@ def test_rebuild_to_out_root_leaves_the_frozen_table_alone(tmp_path):
 def test_rebuild_refuses_to_overwrite_another_window(tmp_path):
     import pytest
 
-    from comptail.data.paths import freq_table_base
-    from comptail.freq.pvtable import rebuild
+    from tailhop.data.paths import freq_table_base
+    from tailhop.freq.pvtable import rebuild
 
     data = tmp_path / "data"
     split = _frozen_split(data)

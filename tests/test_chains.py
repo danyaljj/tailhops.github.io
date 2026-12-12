@@ -2,8 +2,8 @@
 
 import pytest
 
-from comptail.data import chains
-from comptail.data.chains import (
+from tailhop.data import chains
+from tailhop.data.chains import (
     ASTEROID_SCHOOL_SPEC,
     BUILDING_ARCHITECT_SPEC,
     INVENTION_SCHOOL_SPEC,
@@ -15,19 +15,19 @@ from comptail.data.chains import (
     split_designation,
     year_from_literal,
 )
-from comptail.data.chains import (
+from tailhop.data.chains import (
     BIRTHPLACE_CAPITAL_SPEC as CAPITAL_SPEC,
 )
-from comptail.data.chains import (
+from tailhop.data.chains import (
     FILM_DIRECTOR_BIRTHPLACE_SPEC as FILM_SPEC,
 )
-from comptail.data.split import (
+from tailhop.data.split import (
     dump_multihop_items,
     load_multihop_items,
     multihop_from_dict,
     multihop_to_dict,
 )
-from comptail.data.templated import BIRTHPLACE_SCHEMA
+from tailhop.data.templated import BIRTHPLACE_SCHEMA
 
 ENT = "http://www.wikidata.org/entity/"
 
@@ -433,7 +433,7 @@ def test_the_rendered_qualifier_is_stored_so_the_surface_can_be_reproduced():
     # Without it the validator's template round trip cannot re-render a qualifier-bearing head.
     item = row_to_item(_film("Cape Fear", "J. Lee Thompson", "Bristol"), FILM_SPEC)
     assert item is not None and item.head_qualifier == "1962"
-    from comptail.data.split import multihop_from_dict, multihop_to_dict
+    from tailhop.data.split import multihop_from_dict, multihop_to_dict
     assert multihop_from_dict(multihop_to_dict(item)).head_qualifier == "1962"
 
 
@@ -444,7 +444,7 @@ def test_a_spec_without_a_qualifier_stores_none():
 
 
 def test_the_validator_reproduces_a_qualifier_bearing_surface(tmp_path):
-    from comptail.data.validate import check_multihop_item
+    from tailhop.data.validate import check_multihop_item
     item = row_to_item(_film("Cape Fear", "J. Lee Thompson", "Bristol"), FILM_SPEC)
     assert item is not None
     raw = multihop_to_dict(item)
@@ -456,7 +456,7 @@ def test_the_validator_reproduces_a_qualifier_bearing_surface(tmp_path):
 
 
 def test_the_validator_rejects_an_entity_answer_named_in_the_question():
-    from comptail.data.validate import HARD_ERRORS, check_multihop_item
+    from tailhop.data.validate import HARD_ERRORS, check_multihop_item
     leaky = row_to_item(_film("Brooklyn", "John Crowley", "Brooklyn"), FILM_SPEC)
     assert leaky is not None
     names = [n for n, _ in check_multihop_item(multihop_to_dict(leaky), FILM_SPEC.key)]
@@ -527,7 +527,7 @@ def test_a_chain_whose_nodes_all_differ_survives_the_vacuous_screen():
 
 
 def test_the_capital_pool_validates_as_a_four_node_chain(tmp_path):
-    from comptail.data.validate import check_multihop_item
+    from tailhop.data.validate import check_multihop_item
     item = row_to_item(_capital("Ulysses", "James Joyce", "Rathgar", "Dublin"), CAPITAL_SPEC)
     assert item is not None
     assert check_multihop_item(multihop_to_dict(item), CAPITAL_SPEC.key) == []
@@ -535,7 +535,7 @@ def test_the_capital_pool_validates_as_a_four_node_chain(tmp_path):
 
 # --- the reduced sitelink set, which is what makes a deep chain measurable --------------------
 def _spec(**kw):
-    from comptail.data.chains import ChainSpec
+    from tailhop.data.chains import ChainSpec
     base = dict(
         relations=("P1", "P2"), node_names=("head", "bridge", "answer"),
         question_tmpl="What is the answer for {head}?",
@@ -586,7 +586,7 @@ def test_the_shipped_specs_are_unchanged_by_the_new_field():
     # A handful of specs registered 2026-08-30 deliberately restrict sitelink_nodes on deep
     # (>=5-hop) chains to keep QLever's query plan fast, per this repo's own documented
     # convention -- every other shipped spec still defaults to checking every entity node.
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
     for spec in CHAIN_SPECS.values():
         if spec.sitelink_nodes:
             assert spec.n_hops >= 5
@@ -733,8 +733,8 @@ def test_a_screen_that_removed_nothing_names_no_example(monkeypatch):
 
 
 def test_staged_enumeration_can_be_forced_below_the_node_count_heuristic(monkeypatch):
-    from comptail.data import chains
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data import chains
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = CHAIN_SPECS["film_director_birthplace"]
     assert spec.n_entity_nodes <= chains.STAGED_FETCH_ENTITY_NODES
@@ -747,8 +747,8 @@ def test_staged_enumeration_can_be_forced_below_the_node_count_heuristic(monkeyp
 
 
 def test_the_node_count_heuristic_still_decides_when_nothing_is_forced(monkeypatch):
-    from comptail.data import chains
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data import chains
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = CHAIN_SPECS["film_director_birthplace"]
     called = []

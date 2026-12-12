@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from comptail.agent.protocol import (
+from tailhop.agent.protocol import (
     SEARCH_SYSTEM,
     TOOL_NAME,
     format_results,
@@ -10,7 +10,7 @@ from comptail.agent.protocol import (
     parse_tool_call,
     results_text,
 )
-from comptail.agent.provider import SearchResult
+from tailhop.agent.provider import SearchResult
 
 
 def _call(query: str) -> str:
@@ -74,7 +74,7 @@ def test_no_results_still_renders_a_response():
 
 
 def test_the_search_system_prompt_extends_the_plain_reasoning_one():
-    from comptail.eval.prompts import REASONING_SYSTEM
+    from tailhop.eval.prompts import REASONING_SYSTEM
 
     assert SEARCH_SYSTEM.startswith(REASONING_SYSTEM)
     assert TOOL_NAME in SEARCH_SYSTEM

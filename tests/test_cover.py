@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from comptail.data import cover
+from tailhop.data import cover
 
 # Three near-identical "where was the creator born" chains, then two genuinely different ones.
 SUBJ = {

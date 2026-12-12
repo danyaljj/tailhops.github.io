@@ -2,8 +2,8 @@
 
 import json
 
-from comptail.analysis import golds
-from comptail.analysis.golds import Question, vetted
+from tailhop.analysis import golds
+from tailhop.analysis.golds import Question, vetted
 
 
 def question(text="What currency does the country of the father of X use?", others=("X",)):

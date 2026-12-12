@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from comptail.eval.astra_gateway_sweep import (
+from tailhop.eval.astra_gateway_sweep import (
     Budget,
     Pacer,
     is_budget_rejection,

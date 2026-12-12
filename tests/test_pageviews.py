@@ -5,12 +5,12 @@ exploding session that reruns never touch the network.
 import pytest
 import requests
 
-from comptail import config
-from comptail.data.schema import Entity
-from comptail.freq import pageviews as pv_mod
-from comptail.freq import pvdump
-from comptail.freq.cache import CountCache
-from comptail.freq.pageviews import PageviewsClient, ZeroOnMiss, pageview_title
+from tailhop import config
+from tailhop.data.schema import Entity
+from tailhop.freq import pageviews as pv_mod
+from tailhop.freq import pvdump
+from tailhop.freq.cache import CountCache
+from tailhop.freq.pageviews import PageviewsClient, ZeroOnMiss, pageview_title
 
 
 @pytest.fixture

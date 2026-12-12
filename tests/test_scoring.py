@@ -1,6 +1,6 @@
 """Offline unit tests for answer matching (no network)."""
 
-from comptail.eval.scoring import extract_final_answer, is_correct, normalize_answer
+from tailhop.eval.scoring import extract_final_answer, is_correct, normalize_answer
 
 
 def test_normalize_strips_articles_and_punctuation():

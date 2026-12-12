@@ -4,9 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from comptail.data import screen
-from comptail.data.chains import CHAIN_SPECS, ChainSpec
-from comptail.data.screen import (
+from tailhop.data import screen
+from tailhop.data.chains import CHAIN_SPECS, ChainSpec
+from tailhop.data.screen import (
     CALIBRATION_KEYS,
     MIN_LEVEL_GAP,
     SCREEN_CANDIDATES,

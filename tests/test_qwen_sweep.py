@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from comptail.eval.checkpoint import read_checkpoint
-from comptail.eval.qwen_sweep import score_output
+from tailhop.eval.checkpoint import read_checkpoint
+from tailhop.eval.qwen_sweep import score_output
 
 ITEM = {"item_id": "test-Q1", "split": "test", "hops": 6, "bucket": "d1", "pv_geomean": 30.0,
         "prompt": "Question?", "golds": ["Belgium"]}
@@ -41,7 +41,7 @@ def test_thinking_off_scores_the_whole_output():
 
 
 def test_timings_come_from_vllm_request_stats(monkeypatch):
-    monkeypatch.setattr("comptail.eval.vllm_sweep.time.time", lambda: 100.0)
+    monkeypatch.setattr("tailhop.eval.vllm_sweep.time.time", lambda: 100.0)
     metrics = SimpleNamespace(arrival_time=90.0, first_token_latency=2.0, last_token_ts=25.0,
                               first_token_ts=22.0, scheduled_ts=20.0, queued_ts=18.0)
     row = score_output(ITEM, "medium", output("check</think>Belgium", [10, CLOSE, 12],

@@ -2,8 +2,8 @@
 covered by a network-marked smoke test.
 """
 
-from comptail.data.sparql import qid_from_uri, split_aliases
-from comptail.data.templated import (
+from tailhop.data.sparql import qid_from_uri, split_aliases
+from tailhop.data.templated import (
     BIRTHPLACE_SCHEMA,
     SCHEMAS,
     ChainSchema,

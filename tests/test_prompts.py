@@ -2,8 +2,8 @@
 
 import pytest
 
-from comptail.data.schema import Entity, TwoHopItem
-from comptail.eval.prompts import build_prompt, golds_for, labels
+from tailhop.data.schema import Entity, TwoHopItem
+from tailhop.eval.prompts import build_prompt, golds_for, labels
 
 ITEM = TwoHopItem(
     item_id="t-1", dataset="work_author_birthplace",

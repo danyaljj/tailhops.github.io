@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from comptail.analysis import evalset
+from tailhop.analysis import evalset
 
 
 def test_cap_cells_trims_only_full_cells_whatever_the_row_order():

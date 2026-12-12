@@ -4,7 +4,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from comptail.analysis import release
+from tailhop.analysis import release
 
 
 def test_legacy_two_hop_item_normalizes_to_three_nodes_and_two_sub_questions():

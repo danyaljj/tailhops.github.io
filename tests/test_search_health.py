@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from comptail.agent.health import (
+from tailhop.agent.health import (
     CANARIES,
     CANARY_ATTEMPTS,
     CANARY_DEAD_AFTER,
@@ -13,7 +13,7 @@ from comptail.agent.health import (
     relevance,
     run_canaries,
 )
-from comptail.agent.provider import SearchResult
+from tailhop.agent.provider import SearchResult
 
 QUERY = "spouse aragon king"
 GOOD = [SearchResult("King of Aragon", "his spouse", "u")]

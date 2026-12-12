@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 
-from comptail.data import measure
+from tailhop.data import measure
 
 
 def _m(relations: str, **kw) -> measure.Measurement:

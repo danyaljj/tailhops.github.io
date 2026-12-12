@@ -9,10 +9,10 @@ import subprocess
 
 import pytest
 
-from comptail import config
-from comptail.freq import pvdump
-from comptail.freq.cache import CountCache
-from comptail.freq.pageviews import PageviewsClient
+from tailhop import config
+from tailhop.freq import pvdump
+from tailhop.freq.cache import CountCache
+from tailhop.freq.pageviews import PageviewsClient
 
 needs_gawk = pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
 

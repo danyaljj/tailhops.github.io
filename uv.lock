@@ -732,7 +732,7 @@ wheels = [
 ]
 
 [[package]]
-name = "comptail"
+name = "tailhop"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

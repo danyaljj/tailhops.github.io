@@ -217,7 +217,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# --- comptail ---
+# --- TailHop ---
 # Built splits, runs and caches; the released corpus is the TailHop dataset on Hugging Face.
 /data/
 # The paper is its own repository, and the cluster job files stay local.

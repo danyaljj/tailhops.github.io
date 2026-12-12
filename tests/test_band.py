@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from comptail.data import band
+from tailhop.data import band
 
 
 def _report(**kw) -> band.BandReport:
@@ -141,7 +141,7 @@ def test_titled_chains_drops_a_chain_whose_node_has_no_article(monkeypatch):
 
 
 def test_the_sample_selects_every_entity_node_not_only_the_joined_ones(monkeypatch):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = next(s for s in CHAIN_SPECS.values() if s.sitelink_nodes)
     seen: list[str] = []
@@ -161,7 +161,7 @@ def test_the_sample_selects_every_entity_node_not_only_the_joined_ones(monkeypat
 
 
 def test_the_sample_asks_for_no_titles_so_a_deep_join_stays_cheap(monkeypatch):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = next(iter(CHAIN_SPECS.values()))
     seen: list[str] = []
@@ -173,7 +173,7 @@ def test_the_sample_asks_for_no_titles_so_a_deep_join_stays_cheap(monkeypatch):
 def test_the_head_screen_falls_back_to_the_membership_test_when_the_triple_cannot_answer(
     monkeypatch,
 ):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = CHAIN_SPECS["film_director_birthplace"]
     seen: list[bool] = []
@@ -190,7 +190,7 @@ def test_the_head_screen_falls_back_to_the_membership_test_when_the_triple_canno
 
 
 def test_a_chain_with_no_head_screen_has_nothing_to_fall_back_to(monkeypatch):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = next(s for s in CHAIN_SPECS.values() if not s.head_type_include)
 
@@ -203,7 +203,7 @@ def test_a_chain_with_no_head_screen_has_nothing_to_fall_back_to(monkeypatch):
 
 
 def test_the_two_head_screen_forms_select_the_same_heads_differently(monkeypatch):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = CHAIN_SPECS["film_director_birthplace"]
     triple = spec.where_lines(titles=False)
@@ -261,7 +261,7 @@ def test_a_promotion_round_trips_through_its_csv(tmp_path):
 
 
 def test_a_build_spec_drops_the_reduced_article_join(tmp_path):
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     spec = next(s for s in CHAIN_SPECS.values() if s.sitelink_nodes)
     # A reduced join measures a chain but cannot build one, so promotion restores every node.
@@ -302,7 +302,7 @@ def test_a_candidate_already_promoted_is_not_rebuilt(tmp_path, monkeypatch):
 
 def _spec(relations, question):
     """A minimal two-hop ChainSpec, built rather than mutated so the validator accepts it."""
-    from comptail.data.chains import ChainSpec
+    from tailhop.data.chains import ChainSpec
 
     return ChainSpec(
         relations=tuple(relations), node_names=("alpha", "beta", "gamma"),
@@ -312,7 +312,7 @@ def _spec(relations, question):
 
 
 def test_the_office_of_the_office_doubling_no_longer_renders_at_all():
-    from comptail.data.relgraph import PHRASINGS
+    from tailhop.data.relgraph import PHRASINGS
 
     nested = PHRASINGS["P1308"][1].format(x=PHRASINGS["P1313"][1].format(x="{alpha}"))
     assert nested == "the holder of the office of the head of government of {alpha}"
@@ -320,7 +320,7 @@ def test_the_office_of_the_office_doubling_no_longer_renders_at_all():
 
 
 def test_a_ladder_relation_repeating_is_not_a_repeated_phrase_defect():
-    from comptail.data.relgraph import LADDER_PIDS
+    from tailhop.data.relgraph import LADDER_PIDS
 
     pid = next(iter(LADDER_PIDS))
     laddered = _spec((pid, pid), "What is the area containing the area containing {alpha}?")
@@ -346,7 +346,7 @@ def test_an_unaskable_relation_is_a_surface_defect():
 
 
 def test_a_clean_generated_surface_has_no_defects():
-    from comptail.data.chains import CHAIN_SPECS
+    from tailhop.data.chains import CHAIN_SPECS
 
     assert band.question_defects(CHAIN_SPECS["work_author_birthplace_capital"]) == ()
 

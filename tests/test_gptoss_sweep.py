@@ -2,7 +2,7 @@
 
 import pytest
 
-from comptail.eval.gptoss_sweep import (
+from tailhop.eval.gptoss_sweep import (
     CALL,
     CHANNEL,
     EFFORTS,
@@ -13,7 +13,7 @@ from comptail.eval.gptoss_sweep import (
     parse_prefilled,
     render_prompt,
 )
-from comptail.eval.vllm_sweep import check_smoke
+from tailhop.eval.vllm_sweep import check_smoke
 
 ANALYSIS, FINAL, COMMENTARY, START = 1, 2, 3, 4
 WORDS = {ANALYSIS: "analysis", FINAL: "final", COMMENTARY: "commentary", 10: "think", 11: "Paris"}

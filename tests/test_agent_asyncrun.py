@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from comptail.agent.asyncrun import (
+from tailhop.agent.asyncrun import (
     BREAKER_WINDOW,
     HALT_FILE,
     OpenEpisode,
@@ -32,9 +32,9 @@ from comptail.agent.asyncrun import (
     split_turn,
     write_halt,
 )
-from comptail.agent.health import Verdict
-from comptail.agent.protocol import FORCED_ANSWER_NOTE, MALFORMED_CALL_NOTE
-from comptail.agent.provider import SearchResult
+from tailhop.agent.health import Verdict
+from tailhop.agent.protocol import FORCED_ANSWER_NOTE, MALFORMED_CALL_NOTE
+from tailhop.agent.provider import SearchResult
 
 CALL = '<tool_call>{"name": "search", "arguments": {"query": "q"}}</tool_call>'
 
@@ -392,7 +392,7 @@ def _halted_run(tmp_path):
 
 def test_quarantine_sets_aside_rows_from_the_onset_and_clears_the_halt(tmp_path, monkeypatch):
     out = _halted_run(tmp_path)
-    monkeypatch.setattr("comptail.agent.cache.CACHE_DIR", tmp_path / "c")
+    monkeypatch.setattr("tailhop.agent.cache.CACHE_DIR", tmp_path / "c")
     quarantine(_quarantine_args(tmp_path))
     assert [r["item_id"] for r in read_rows(results_path(out, "none", 0))] == ["before"]
     assert not (out / HALT_FILE).exists()

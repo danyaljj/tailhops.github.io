@@ -2,7 +2,7 @@
 
 import math
 
-from comptail.analysis.stats import wilson
+from tailhop.analysis.stats import wilson
 
 
 def test_the_interval_brackets_the_share_and_stays_in_bounds():

@@ -2,7 +2,7 @@
 
 import pytest
 
-from comptail.eval.glimmer_sweep import (
+from tailhop.eval.glimmer_sweep import (
     EFFORTS,
     EOM,
     EOT,
@@ -12,7 +12,7 @@ from comptail.eval.glimmer_sweep import (
     parse_prefilled,
     render_prompt,
 )
-from comptail.eval.vllm_sweep import check_smoke
+from tailhop.eval.vllm_sweep import check_smoke
 
 ASSISTANT, SELF, USER = 1, 2, 3
 WORDS = {ASSISTANT: "assistant", SELF: "to=self", USER: "to=user", 10: "think", 11: "Paris"}

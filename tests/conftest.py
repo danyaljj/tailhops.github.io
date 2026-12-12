@@ -13,8 +13,8 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
-    run_network = config.getoption("--run-network") or os.environ.get("COMPTAIL_RUN_NETWORK")
-    run_model = config.getoption("--run-model") or os.environ.get("COMPTAIL_RUN_MODEL")
+    run_network = config.getoption("--run-network") or os.environ.get("TAILHOP_RUN_NETWORK")
+    run_model = config.getoption("--run-model") or os.environ.get("TAILHOP_RUN_MODEL")
     skip_network = pytest.mark.skip(reason="needs network; use --run-network")
     skip_model = pytest.mark.skip(reason="needs a model; use --run-model")
     for item in items:

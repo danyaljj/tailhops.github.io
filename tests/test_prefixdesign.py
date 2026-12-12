@@ -1,5 +1,5 @@
-from comptail.analysis.prefixcensus import question_hash
-from comptail.analysis.prefixdesign import truncate
+from tailhop.analysis.prefixcensus import question_hash
+from tailhop.analysis.prefixdesign import truncate
 
 
 def test_prefix_truncates_answer_and_controls():
@@ -35,7 +35,7 @@ def test_deeper_prefix_preserves_qualifier_and_earlier_prefixes():
 
 
 def test_allocate_spreads_evenly_and_passes_the_surplus_on():
-    from comptail.analysis.prefixdesign import allocate
+    from tailhop.analysis.prefixdesign import allocate
 
     assert allocate({"a": 1, "b": 10, "c": 10}, 9) == {"a": 1, "b": 4, "c": 4}
     assert allocate({"a": 2, "b": 3}, 99) == {"a": 2, "b": 3}
@@ -44,7 +44,7 @@ def test_allocate_spreads_evenly_and_passes_the_surplus_on():
 def test_a_cell_is_drawn_evenly_across_chains_and_reproducibly():
     import pandas as pd
 
-    from comptail.analysis.prefixdesign import draw_bucket
+    from tailhop.analysis.prefixdesign import draw_bucket
 
     cell = pd.DataFrame({"item_id": ["a", "b", "c", "d"], "split": ["s", "s", "t", "t"]})
     first = draw_bucket(cell, 2, 0, 2, "d1")
