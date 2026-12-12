@@ -104,7 +104,8 @@ every node that famous.
 | `question_id` | 16-hex id; the same id as the question's `corpus` row |
 | `hops`, `decade`, `pv_geomean` | depth, popularity decade and whole-path popularity (see below) |
 | `question` | the composed question |
-| `answers` | accepted gold strings: the answer's label plus aliases |
+| `answers` | the gold: the answer's Wikidata label (or the year, for a date) |
+| `answer_aliases` | other accepted names: Wikidata aliases and Wikipedia redirects (see Scoring) |
 | `answer_qid` | Wikidata QID of the answer (null for a year or other literal) |
 | `chain` | the relation chain the question was asked over, named by its node types |
 | `native` | false when the question is a truncation of a deeper chain's item |
@@ -172,9 +173,15 @@ surface conflicts between splits).
 ## Scoring
 
 The paper scores a response as correct when, after NFKC normalization, lower-casing and
-stripping punctuation and the articles *a/an/the* (SQuAD-style), one of the `answers` strings
-is contained in the model's final answer line. Report accuracy per hops × decade cell; pooled
-numbers mix depth and popularity.
+stripping punctuation and the articles *a/an/the* (SQuAD-style), an `answers` string appears
+in the model's final answer line as whole words (a trailing plural *s* allowed; a second pass
+also splits hyphenated and possessive forms into words). An `answer_aliases` string counts the
+same way, but only when the answer is at most three words longer than the alias, so that a
+long answer that merely mentions a common alias ("the US dollar, not the euro") is not
+credited. Aliases the question itself or another node on the chain uses are left out, as are
+lower-case and two-letter ones. `comptail.eval.scoring.is_correct(answer, answers,
+answer_aliases)` is the reference implementation. Report accuracy per hops × decade cell;
+pooled numbers mix depth and popularity.
 
 The **compositional penalty** for an item is `acc(composed) − ∏_k acc(sub_question_k)`: it
 separates failing to compose from not knowing the hops. `eval` carries the sub-questions
@@ -189,8 +196,13 @@ needed to compute it.
   removed: {stats['corpus_gold_conflicts']:,} corpus questions and
   {stats['eval_gold_conflicts']} eval questions. The eval questions keep the gold they were
   scored against; exclude flagged rows for a strict evaluation.
-- Alias lists are generous (inherited from Wikidata and enwiki redirects) and occasionally
-  include a broader place (`Boston` lists `Massachusetts`); a strict scorer may want the label only.
+- Aliases come from Wikidata and enwiki redirects and occasionally name something broader
+  (`County Dublin` lists `Dublin`); a strict scorer may want `answers` only.
+- **Corrected labels.** Two entities carried a wrong English label in the Wikidata dump the
+  chains were built from: Q165983 is *Bayezid II* (labelled "Selim i") and Q2618516 is
+  *George VI of Imereti* (labelled "George VII of Imereti"). Answers and node names use the
+  correct labels, but question texts keep the wording they were rendered and evaluated with, so
+  a few questions and sub-questions still name these heads by the wrong label (3 in `eval`).
 - Some answer spaces are concentrated (a capital or a country recurs often), so a small cell can
   have a non-trivial guessing floor; compare against the per-cell answer distribution.
 - Pageviews measure English Wikipedia attention over a fixed window, not pretraining frequency.

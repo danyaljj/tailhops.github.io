@@ -16,7 +16,7 @@ from comptail.analysis.stats import wilson
 from comptail.config import CENSUS_DIR, DATA_DIR
 from comptail.data.paths import freq_table_path
 from comptail.figures import style
-from comptail.figures.runs import QWEN_EFFORTS, read_jsonl
+from comptail.figures.runs import QWEN_EFFORTS, read_jsonl, rescored
 
 LADDER = DATA_DIR / "eval_runs/designs/comparison250/prefix/seed0"
 # The first 976 chains that survived the corpus audit, then 524 drawn to top the set up to 1,500.
@@ -54,7 +54,7 @@ def ladder() -> pd.DataFrame:
     fill = pd.read_csv(FILL / "items.csv").rename(columns={"split": "chain"})
     keep = {FIRST: set(first.item_id), FILL: set(fill.item_id)}
     res = pd.DataFrame([{"pid": r["parent_item_id"], "depth": r["depth"], "effort": r["effort"],
-                         "correct": bool(r["correct_full"])}
+                         "correct": rescored(r)}
                         for directory, ids in keep.items() for r in results(directory)
                         if r["parent_item_id"] in ids])
     res = res.drop_duplicates(["pid", "depth", "effort"])
@@ -78,7 +78,7 @@ def ladder() -> pd.DataFrame:
 
 def single_hops(parents: set[str]) -> pd.DataFrame:
     """Each hop of each chain asked on its own, one row per chain, hop and effort."""
-    rows = [{"qid": r["item_id"], "effort": r["effort"], "correct": bool(r["correct_full"])}
+    rows = [{"qid": r["item_id"], "effort": r["effort"], "correct": rescored(r)}
             for r in results(SINGLE_HOPS)]
     answers = pd.DataFrame(rows).drop_duplicates(["qid", "effort"])
     hop_map = pd.read_csv(SINGLE_HOPS / "hop_map.csv")

@@ -13,7 +13,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from comptail.analysis import evalset
+from comptail.analysis import evalset, golds
 from comptail.analysis.prefixcensus import question_hash
 from comptail.analysis.release_card import card
 from comptail.config import CENSUS_DIR
@@ -35,7 +35,8 @@ CORPUS_SCHEMA = pa.schema([
 EVAL_SCHEMA = pa.schema([
     ("question_id", pa.string()), ("hops", pa.int8()), ("decade", pa.int8()),
     ("pv_geomean", pa.float64()), ("question", pa.string()), ("answers", pa.list_(pa.string())),
-    ("answer_qid", pa.string()), ("chain", pa.string()), ("native", pa.bool_()),
+    ("answer_aliases", pa.list_(pa.string())), ("answer_qid", pa.string()),
+    ("chain", pa.string()), ("native", pa.bool_()),
     ("source_item_id", pa.string()), ("nodes", pa.list_(NODE)),
     ("sub_questions", pa.list_(pa.string())), ("prompt", pa.string()),
     ("gold_conflict", pa.bool_())])
@@ -84,7 +85,8 @@ def hex_id(h: int) -> str:
 def normalized_nodes(item: dict) -> list[dict]:
     """The item's nodes in chain order, reading a legacy two-hop item's head/bridge/answer."""
     raw = item["nodes"] if "nodes" in item else [item["head"], item["bridge"], item["answer"]]
-    return [{"name": n["name"], "qid": n.get("qid"), "wiki_title": n.get("wiki_title"),
+    return [{"name": golds.LABEL_FIXES.get(n.get("qid") or "", n["name"]), "qid": n.get("qid"),
+             "wiki_title": n.get("wiki_title"),
              "aliases": list(n.get("aliases") or []), "pageviews": None} for n in raw]
 
 
@@ -212,15 +214,21 @@ def eval_rows() -> list[dict]:
                 if line.strip():
                     item = json.loads(line)
                     items[item["item_id"]] = item
+    names = golds.load_names()
     rows = []
     for qid, cell in kept.iterrows():
         p, item = prompts[qid], items[qid]
         nodes = normalized_nodes(item)
+        for node in nodes:
+            if node["qid"] is not None:
+                node["aliases"] = names[node["qid"]]["aliases"]
         subs, _, _ = rendered_questions(item)
         rows.append({
             "question_id": qid, "hops": int(p["hops"]), "decade": int(cell.bucket[1:]),
             "pv_geomean": float(cell.pv_geomean), "question": p["question"],
-            "answers": list(p["golds"]), "answer_qid": nodes[-1]["qid"], "chain": p["split"],
+            "answers": golds.accepted()[qid]["golds"],
+            "answer_aliases": golds.accepted()[qid]["aliases"],
+            "answer_qid": nodes[-1]["qid"], "chain": p["split"],
             "native": bool(p["native"]), "source_item_id": p["source_item"], "nodes": nodes,
             "sub_questions": subs, "prompt": p["prompt"]})
     rows.sort(key=lambda r: (r["hops"], r["decade"], r["question_id"]))
@@ -269,7 +277,10 @@ def upload(folder: Path, repo: str, private: bool, prune: bool = False) -> None:
     from huggingface_hub import CommitOperationDelete, HfApi
     api = HfApi()
     api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
-    api.upload_large_folder(repo_id=repo, folder_path=str(folder), repo_type="dataset")
+    # The release is a few hundred MB, which one commit carries; huggingface_hub 2.x dropped
+    # upload_large_folder.
+    api.upload_folder(repo_id=repo, folder_path=str(folder), repo_type="dataset",
+                      commit_message="Update the TailHop release")
     if prune:
         local = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
         remote = set(api.list_repo_files(repo, repo_type="dataset"))

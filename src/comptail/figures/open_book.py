@@ -10,8 +10,9 @@ import pandas as pd
 from matplotlib.patheffects import withStroke
 
 from comptail.analysis.evalset import DECADES, DESIGN, HOPS, restrict
+from comptail.analysis.golds import seen_in
 from comptail.figures import style
-from comptail.figures.runs import QWEN_EFFORTS, qwen_closed_book_last_line, read_jsonl
+from comptail.figures.runs import QWEN_EFFORTS, qwen_closed_book_last_line, read_jsonl, rescored
 
 SERPENT = DESIGN / "open_book_serpent"
 SERPENT_EXT = DESIGN / "open_book_serpent_ext"
@@ -21,6 +22,13 @@ RUNS = (SERPENT, SERPENT_EXT, YAHOO)
 REUSED_NONE = "reused-none-ddgs-open_book-units00-07.jsonl"
 # The Yahoo run asks one question from each of the 73 hop x decade cells in turn.
 CELLS = 73
+
+
+def gold_seen(row: dict) -> bool:
+    """Whether any search in an episode returned snippets naming the gold or a vetted alias."""
+    return any(seen_in(row["item_id"], " ".join(f"{x['title']} {x['snippet']}"
+                                                 for x in s["results"]))
+               for s in row.get("searches") or [] if s.get("error") != "malformed_call")
 
 
 def answered_by_every_effort(ids: set[str]) -> set[str]:
@@ -51,7 +59,7 @@ def open_book() -> pd.DataFrame:
              for r in read_jsonl(p)]
     data = pd.DataFrame([{"item_id": r["item_id"], "split": r["dataset"], "hops": r["hops"],
                           "bucket": r["bucket"], "effort": r["effort"],
-                          "correct": r["correct_full"]} for r in rows if r["item_id"] in ids])
+                          "correct": rescored(r)} for r in rows if r["item_id"] in ids])
     # A question re-asked after a failed attempt keeps its last answer.
     data = data.drop_duplicates(["item_id", "effort"], keep="last")
     assert len(data) == len(QWEN_EFFORTS) * len(ids)

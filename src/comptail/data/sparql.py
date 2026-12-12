@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import time
+from pathlib import Path
 from typing import cast
 
 import requests
 
 from comptail.config import (
     ALIAS_MAX,
-    WDQS_ENUM_TIMEOUT_S,
-    WDQS_ENUM_URL,
     WDQS_TIMEOUT_S,
     WDQS_URL,
     WDQS_USER_AGENT,
@@ -28,8 +28,10 @@ ENWIKI = "https://en.wikipedia.org/"
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 # Past this length a query goes as a POST, to stay under the endpoint's URI limit.
 POST_THRESHOLD_CHARS = 2000
-# Items per alias query, which bounds the VALUES block whatever the batch size of the caller.
-ALIAS_CHUNK = 1500
+# The public query service serves English labels and aliases, which the truthy dump omits.
+WDQS_PUBLIC = "https://query.wikidata.org/sparql"
+# Items per name query, which keeps a response well under the size WDQS truncates.
+NAME_CHUNK = 200
 
 
 def qid_from_uri(uri: str) -> str | None:
@@ -99,20 +101,39 @@ def split_aliases(joined: str | None, canonical: str) -> tuple[str, ...]:
     return tuple(seen)[:ALIAS_MAX]
 
 
-def fetch_aliases(qids: list[str], session: requests.Session | None) -> dict[str, str]:
-    """Each item's English aliases, comma-joined, asked one block of items at a time."""
-    out: dict[str, str] = {}
-    for i in range(0, len(qids), ALIAS_CHUNK):
-        values = " ".join(f"wd:{q}" for q in qids[i:i + ALIAS_CHUNK])
+def wikidata_names(qids, session: requests.Session | None = None,
+                   cache: Path | None = None) -> dict[str, dict]:
+    """Each item's English label and aliases from public WDQS, saved to `cache` after each query."""
+    out: dict[str, dict] = json.loads(cache.read_text()) if cache and cache.exists() else {}
+    todo = sorted(set(qids) - set(out))
+    for i in range(0, len(todo), NAME_CHUNK):
+        chunk = todo[i:i + NAME_CHUNK]
+        values = " ".join(f"wd:{q}" for q in chunk)
         query = PREFIXES + f"""
-SELECT ?e (GROUP_CONCAT(DISTINCT ?a; separator=", ") AS ?alt) WHERE {{
+SELECT ?e ?label ?alias WHERE {{
   VALUES ?e {{ {values} }}
-  ?e skos:altLabel ?a . FILTER(LANG(?a) = "en")
-}} GROUP BY ?e
+  OPTIONAL {{ ?e rdfs:label ?label . FILTER(LANG(?label) = "en") }}
+  OPTIONAL {{ ?e skos:altLabel ?alias . FILTER(LANG(?alias) = "en") }}
+}}
 """
-        for row in run_sparql(query, url=WDQS_ENUM_URL, timeout_s=WDQS_ENUM_TIMEOUT_S,
-                              session=session):
-            qid, alt = qid_from_uri(value_of(row, "e") or ""), value_of(row, "alt")
-            if qid and alt:
-                out[qid] = alt
+        # An item with no English names still counts as fetched, so it is not asked again.
+        found: dict[str, dict] = {q: {"label": None, "aliases": []} for q in chunk}
+        for row in run_sparql(query, url=WDQS_PUBLIC, session=session):
+            entry = found.get(qid_from_uri(value_of(row, "e") or "") or "")
+            if entry is None:
+                continue
+            entry["label"] = entry["label"] or value_of(row, "label")
+            alias = value_of(row, "alias")
+            if alias and alias not in entry["aliases"]:
+                entry["aliases"].append(alias)
+        out |= found
+        if cache:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(out, ensure_ascii=False))
     return out
+
+
+def fetch_aliases(qids, session: requests.Session | None) -> dict[str, str]:
+    """Each item's English aliases, comma-joined, from public WDQS."""
+    names = wikidata_names(qids, session)
+    return {q: ", ".join(n["aliases"]) for q, n in names.items() if n["aliases"]}

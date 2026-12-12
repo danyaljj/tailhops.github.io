@@ -13,9 +13,8 @@ import pandas as pd
 from matplotlib.patheffects import withStroke
 
 from comptail.analysis.evalset import DECADES, questions, run_files
-from comptail.eval.scoring import is_correct
 from comptail.figures import style
-from comptail.figures.runs import ASTRA_EFFORTS, QWEN_EFFORTS, astra, qwen_closed_book
+from comptail.figures.runs import ASTRA_EFFORTS, QWEN_EFFORTS, astra, qwen_closed_book, rescored
 
 SEED = 0
 NAMES = ("Qwen3.8-27B", "gpt-6-astra")
@@ -283,7 +282,7 @@ def accuracy_gain_per_effort_step() -> None:
     """The gain from each step up in effort, by popularity decade, for Qwen and Astra."""
     gains = [step_gains(qwen_closed_book(), QWEN_EFFORTS), step_gains(astra(), ASTRA_EFFORTS)]
     values = np.concatenate([g.gain.round(1).to_numpy() for g in gains])
-    top, bottom = 5 * np.ceil(values.max() / 5), min(0, np.floor(values.min()))
+    top, bottom = 10 * np.ceil(values.max() / 10), min(0, np.floor(values.min()))
     efforts = (QWEN_EFFORTS, ASTRA_EFFORTS)
 
     def draw(ax, i):
@@ -372,11 +371,8 @@ def token_table() -> pd.DataFrame:
     keep = set(questions().index)
 
     def score(r: dict) -> bool:
-        item = prompts[r["item_id"]]
-        answer = None
-        if r["answer_complete"]:
-            answer = answer_after_examples(r, item["question"].lower())
-        return bool(r["correct_full"]) if answer is None else is_correct(answer, item["golds"])
+        question = prompts[r["item_id"]]["question"].lower()
+        return rescored(r, answer_after_examples(r, question) if r["answer_complete"] else None)
 
     out = []
     for model, rows in runs.items():
