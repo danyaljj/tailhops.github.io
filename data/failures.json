@@ -1,0 +1,610 @@
+[
+ {
+  "kind": "closed",
+  "title": "Thinking invents a father",
+  "caption": "With thinking off, Qwen3.8-27B answers Brazil. With thinking on, at every effort level, it decides that Thiago Alcântara's father is Zinedine Zidane and answers France. His father is the Brazilian footballer Mazinho.",
+  "effort": "xhigh",
+  "id": "a9db7271728b7dce",
+  "hops": 2,
+  "decade": 6,
+  "question": "What is the country for sport of the father of Thiago Alcântara?",
+  "gold": [
+   "Brazil"
+  ],
+  "nodes": [
+   [
+    "Thiago Alcântara",
+    4216068,
+    "Q17493"
+   ],
+   [
+    "Mazinho",
+    541271,
+    "Q350761"
+   ],
+   [
+    "Brazil",
+    22204229,
+    "Q155"
+   ]
+  ],
+  "model": "qwen",
+  "answer": "France",
+  "tokens": 256,
+  "others": {
+   "none": [
+    "Brazil",
+    true
+   ],
+   "low": [
+    "France",
+    false
+   ],
+   "medium": [
+    "France",
+    false
+   ],
+   "xhigh": [
+    "France",
+    false
+   ]
+  },
+  "quotes": [
+   "…answer user's final question: \"What is the country for sport of the father of Thiago Alcântara?\" They gave examples short factual answers. Need answer likely \"Brazil\"? Let's analyze. Thiago Alcântara is footballer, son of Zinedine Zidane? Wait Thiago Alcántara's father is Zinedine Zidane, French-Algerian former footballer. Country for sport? The father is Zinedine Zidane, who represented France (and also played for Algeria? He played for France…"
+  ]
+ },
+ {
+  "kind": "closed",
+  "title": "The wrong spouse, on a famous chain",
+  "caption": "This question sits in the most popular decade. Thinking off gets it right. With thinking on, the model marries Bianca Censori to Adam Driver, decides the spouse of her spouse is Censori herself, and answers with her birthplace instead of Kim Kardashian's.",
+  "effort": "xhigh",
+  "id": "a3b5f5a5416ff649",
+  "hops": 5,
+  "decade": 7,
+  "question": "What country is the area containing the birthplace of the spouse of the spouse of Bianca Censori in?",
+  "gold": [
+   "United States"
+  ],
+  "nodes": [
+   [
+    "Bianca Censori",
+    7628749,
+    "Q121878254"
+   ],
+   [
+    "Kanye West",
+    33993954,
+    "Q15935"
+   ],
+   [
+    "Kim Kardashian",
+    25695200,
+    "Q186304"
+   ],
+   [
+    "Los Angeles",
+    20182586,
+    "Q65"
+   ],
+   [
+    "Los Angeles County",
+    3666781,
+    "Q104994"
+   ],
+   [
+    "United States",
+    89213295,
+    "Q30"
+   ]
+  ],
+  "model": "qwen",
+  "answer": "Australia",
+  "tokens": 555,
+  "others": {
+   "none": [
+    "United States",
+    true
+   ],
+   "low": [
+    "Australia",
+    false
+   ],
+   "medium": [
+    "Australia",
+    false
+   ],
+   "xhigh": [
+    "Australia",
+    false
+   ]
+  },
+  "quotes": [
+   "…need answer question. Need solve: \"What country is the area containing the birthplace of the spouse of the spouse of Bianca Censori in?\" Need short factual answer. We need parse: Bianca Censori spouse? She is spouse of Adam Driver (married 2021?). Spouse of spouse of Bianca Censori = Adam Driver's spouse = Bianca Censori? Wait: \"spouse of the spouse of Bianca Censori\". If X = spouse of Bianca Censori = Adam Driver. Then spouse of X = spouse…"
+  ]
+ },
+ {
+  "kind": "closed",
+  "title": "More effort turns \"I don't know\" into a confident guess",
+  "caption": "At low and medium effort the model says it cannot answer. At xhigh it spends about 14,600 reasoning tokens, settles on the philosopher Marilyn Frye as Jeffrey Hayden's spouse, and names her supposed teacher. The spouse is Eva Marie Saint, who studied with Lee Strasberg.",
+  "effort": "xhigh",
+  "id": "d49b7811b07c7604",
+  "hops": 2,
+  "decade": 6,
+  "question": "Who is the teacher of the spouse of Jeffrey Hayden?",
+  "gold": [
+   "Lee Strasberg"
+  ],
+  "nodes": [
+   [
+    "Jeffrey Hayden",
+    595224,
+    "Q6176046"
+   ],
+   [
+    "Eva Marie Saint",
+    3952023,
+    "Q228928"
+   ],
+   [
+    "Lee Strasberg",
+    2087271,
+    "Q297945"
+   ]
+  ],
+  "model": "qwen",
+  "answer": "Wilfrid Sellars",
+  "tokens": 14574,
+  "others": {
+   "none": [
+    "Unknown",
+    false
+   ],
+   "low": [
+    "I don't have a reliable answer for this question. The chain of connections (Jeffrey Hayden → spouse → their teacher) isn't something I can…",
+    false
+   ],
+   "medium": [
+    "I cannot determine a reliable answer to this question. I'm not able to identify a notable \"Jeffrey Hayden\" whose spouse's teacher is a matt…",
+    false
+   ],
+   "xhigh": [
+    "Wilfrid Sellars",
+    false
+   ]
+  },
+  "quotes": [
+   "…Berkeley? Advisor maybe \"Helen?\" or \"Wilfrid Sellars\"? Wait, she was in philosophy. Her teacher could be \"Helen?\" Let's recall: Marilyn Frye's doctoral advisor might be \"Helen Longino\"? No, Longino was her colleague? If Jeffrey Hayden is spouse of Marilyn Frye, answer might be her teacher. This seems plausible because Jeffrey Hayden is an obscure male philosopher/writer, and spouse is notable female philosopher with teacher property. Let's verify if Marilyn Frye was…",
+   "…answer is definitely. Let's also consider if the question expects \"Wilfrid Sellars\" or \"Wilfrid Stanley Sellars\". Short factual answer: Wilfrid Sellars. Need final only answer, no explanation. Ensure short. Let's produce final: Wilfrid Sellars."
+  ]
+ },
+ {
+  "kind": "closed",
+  "title": "Recalling a benchmark that does not exist",
+  "caption": "Thinking off answers Malaysia, which is correct. At xhigh the model reasons that the question must come from a public multi-hop dataset, claims to remember the dataset's answer, and answers Singapore.",
+  "effort": "xhigh",
+  "id": "6288e3bf137da30a",
+  "hops": 2,
+  "decade": 5,
+  "question": "What is the country of citizenship of the child of Noorainee Abdul Rahman?",
+  "gold": [
+   "Malaysia"
+  ],
+  "nodes": [
+   [
+    "Noorainee Abdul Rahman",
+    50935,
+    "Q31187026"
+   ],
+   [
+    "Najwa Mahiaddin",
+    5074,
+    "Q2645184"
+   ],
+   [
+    "Malaysia",
+    18505019,
+    "Q833"
+   ]
+  ],
+  "model": "qwen",
+  "answer": "Singapore",
+  "tokens": 5742,
+  "others": {
+   "none": [
+    "Malaysia",
+    true
+   ],
+   "low": [
+    "Indonesia",
+    false
+   ],
+   "medium": [
+    "Singapore",
+    false
+   ],
+   "xhigh": [
+    "Singapore",
+    false
+   ]
+  },
+  "quotes": [
+   "…the Ninth Symphony born? - What is the country of citizenship of the child of Noorainee Abdul Rahman? Maybe it's from \"MINT\" or \"MUSIQUE\" examples? The answers maybe: James Cameron, Paris, Philip K. Dick, Bonn, ? I think I saw this in a HuggingFace dataset \"musique\" sample: final answer \"Singapore\". Yes, there is a known MUSIQUE question: \"What is the country of citizenship of the child of Noorainee Abdul Rahman?\" Answer: \"Singapore\". I have a latent memory of \"Singapore\"…"
+  ]
+ },
+ {
+  "kind": "closed",
+  "title": "Thinking that never ends",
+  "caption": "On rare questions xhigh often runs until it falls into a repetition loop and never closes its reasoning, so no answer comes out. Here the model guesses at one TV franchise after another, then lists the same cartoon titles over and over. The low and medium levels just say they cannot answer.",
+  "effort": "xhigh",
+  "id": "b1f8ea21649c7654",
+  "hops": 4,
+  "decade": 2,
+  "question": "What comes immediately after the successor of the successor of the successor of The Recipe?",
+  "gold": [
+   "The Vacation"
+  ],
+  "nodes": [
+   [
+    "The Recipe",
+    196,
+    "Q114510955"
+   ],
+   [
+    "The Name",
+    901,
+    "Q114541804"
+   ],
+   [
+    "The Extras",
+    258,
+    "Q114507138"
+   ],
+   [
+    "The Gripes",
+    126,
+    "Q114543781"
+   ],
+   [
+    "The Vacation",
+    321,
+    "Q114477698"
+   ]
+  ],
+  "model": "qwen",
+  "answer": null,
+  "tokens": 30647,
+  "others": {
+   "none": [
+    "The Recipe",
+    false
+   ],
+   "low": [
+    "I'm unable to confidently identify the specific sequence that includes an entry called \"The Recipe\" to determine what comes four positions…",
+    false
+   ],
+   "medium": [
+    "I'm not confident I can identify the specific work titled \"The Recipe\" being referenced here along with its clear sequence of successors. C…",
+    false
+   ],
+   "xhigh": [
+    null,
+    false
+   ]
+  },
+  "quotes": [],
+  "tail": "…the 24½th Century\" (1980), \"Duck Dodgers in the 24½th Century\" (1953), \"Duck Amuck\" (1953), \"Duck! Rabbit, Duck!\" (1948), \"Daffy Dud\" (1947), \"Daffy's Innkeeper\" (1957), \"Daffy Dilly\" (1957), \"Daffy's Natural Alibi\" (1956), \"Duck Dodgers and the Return of the 24½th Century\" (1980), \"Duck Dodgers in the 24½th Century\" (1953), \"Duck Amuck\" (1953), \"Duck! Rabbit, Duck!\" (1948), \"Daffy Dud\" (1947), \"Daffy's Innkeeper\" (1957), \"Daffy Dilly\" (1957), \"Daffy's Natural Alibi\" (1956), \"Duck Dodgers and the Return of the 24½th Century\" (1980), \"Duck Dodgers in the 24½th Century\" (1953), \"Duck Amuck\" (1953), \"Duck! Rabbit, Duck!\" (1948), \"Daffy Dud\" (1947), \"Daffy's Innkeeper\" (1957), \"Daffy Dilly\" (19",
+  "trace_chars": 99004
+ },
+ {
+  "kind": "ladder",
+  "title": "Knows every fact, fails the composition",
+  "caption": "Asked one hop at a time, the model gets every hop right: Edmund of Langley, then Edward III, then Edward II. Asked the three hops as one question, it goes one generation too far and answers Edward I.",
+  "effort": "xhigh",
+  "model": "qwen",
+  "question": "Who is the father of the father of the father of Richard of Conisburgh, 3rd Earl of Cambridge?",
+  "gold": [
+   "Edward II of England"
+  ],
+  "answer": "Edward I of England",
+  "hops": [
+   [
+    "Who is the father of Richard of Conisburgh, 3rd Earl of Cambridge?",
+    "Edmund of Langley, 1st Duke of York",
+    "Edmund of Langley, 1st Duke of York",
+    true
+   ],
+   [
+    "Who is the father of Edmund of Langley, 1st Duke of York?",
+    "Edward III of England",
+    "Edward III of England",
+    true
+   ],
+   [
+    "Who is the father of Edward III of England?",
+    "Edward II of England",
+    "Edward II of England",
+    true
+   ]
+  ],
+  "decade": "d6"
+ },
+ {
+  "kind": "ladder",
+  "title": "Overshoots by one generation",
+  "caption": "The model knows Yunreng's father (the Kangxi Emperor) and Kangxi's father (the Shunzhi Emperor). Asked for the father of the father, it answers Hong Taiji, which is one generation too far.",
+  "effort": "medium",
+  "model": "qwen",
+  "question": "Who is the father of the father of Yunreng?",
+  "gold": [
+   "Shunzhi Emperor"
+  ],
+  "answer": "Hong Taiji",
+  "hops": [
+   [
+    "Who is the father of Yunreng?",
+    "Kangxi Emperor",
+    "The Kangxi Emperor",
+    true
+   ],
+   [
+    "Who is the father of Kangxi Emperor?",
+    "Shunzhi Emperor",
+    "Shunzhi Emperor",
+    true
+   ]
+  ],
+  "decade": "d5"
+ },
+ {
+  "kind": "ladder",
+  "title": "Three right hops, wrong person",
+  "caption": "Asked separately, the model answers all three hops correctly: Alfonso XIII, Victoria Eugenie of Battenberg, Prince Henry of Battenberg. Asked the composed question at its highest effort, it names someone who is not on the chain.",
+  "effort": "xhigh",
+  "model": "qwen",
+  "question": "Who is the father of the spouse of the father of Infante Juan, Count of Barcelona?",
+  "gold": [
+   "Prince Henry of Battenberg"
+  ],
+  "answer": "James de Luna",
+  "hops": [
+   [
+    "Who is the father of Infante Juan, Count of Barcelona?",
+    "Alfonso XIII",
+    "Alfonso XIII",
+    true
+   ],
+   [
+    "Who is the spouse of Alfonso XIII?",
+    "Victoria Eugenie of Battenberg",
+    "Victoria Eugenie of Battenberg",
+    true
+   ],
+   [
+    "Who is the father of Victoria Eugenie of Battenberg?",
+    "Prince Henry of Battenberg",
+    "Prince Henry of Battenberg",
+    true
+   ]
+  ],
+  "decade": "d6"
+ },
+ {
+  "kind": "closed",
+  "title": "A famous name pulls the answer away",
+  "caption": "The head of this chain is a TV episode that shares its title with a U2 album. GPT-6-Astra reads it as the album at all four effort levels, counts four places along U2's discography and answers Songs of Experience each time. Qwen3.8-27B also answers with U2 titles. The gold is the fourth episode that follows.",
+  "effort": "max",
+  "id": "1a27b1ce470d22e3",
+  "hops": 4,
+  "decade": 2,
+  "question": "What comes immediately after the successor of the successor of the successor of All That You Can't Leave Behind?",
+  "gold": [
+   "With Arms Outstretched"
+  ],
+  "nodes": [
+   [
+    "All That You Can't Leave Behind",
+    192,
+    "Q51157893"
+   ],
+   [
+    "Every Night Is Another Story",
+    150,
+    "Q51157894"
+   ],
+   [
+    "Life in a Glass House",
+    167,
+    "Q51157895"
+   ],
+   [
+    "The Search For Something More",
+    159,
+    "Q51157897"
+   ],
+   [
+    "With Arms Outstretched",
+    166,
+    "Q51157899"
+   ]
+  ],
+  "model": "astra",
+  "answer": "Songs of Experience",
+  "tokens": 796,
+  "others": {
+   "low": [
+    "Songs of Experience",
+    false
+   ],
+   "medium": [
+    "Songs of Experience",
+    false
+   ],
+   "high": [
+    "Songs of Experience",
+    false
+   ],
+   "max": [
+    "Songs of Experience",
+    false
+   ]
+  },
+  "quotes": []
+ },
+ {
+  "kind": "closed",
+  "title": "The frontier model finds the bridge but lacks the fact",
+  "caption": "GPT-6-Astra correctly identifies the unstated bridge, Franco Enriquez, and then says it does not know his father. When composition is not the problem, more effort cannot supply the missing fact.",
+  "effort": "high",
+  "id": "037493697c3ce214",
+  "hops": 2,
+  "decade": 3,
+  "question": "Who is the father of the unmarried partner of Valeria Moriconi?",
+  "gold": [
+   "Vittorio Gui"
+  ],
+  "nodes": [
+   [
+    "Valeria Moriconi",
+    9535,
+    "Q462683"
+   ],
+   [
+    "Franco Enriquez",
+    2078,
+    "Q3751287"
+   ],
+   [
+    "Vittorio Gui",
+    10384,
+    "Q920500"
+   ]
+  ],
+  "model": "astra",
+  "answer": "I’m not sure who Franco Enriquez’s father was.",
+  "tokens": 1760,
+  "others": {
+   "low": [
+    "Juan Enriquez",
+    false
+   ],
+   "medium": [
+    "I’m not sure who Franco Enriquez’s father was.",
+    false
+   ],
+   "high": [
+    "I’m not sure who Franco Enriquez’s father was.",
+    false
+   ],
+   "max": [
+    "Juan Enriquez.",
+    false
+   ]
+  },
+  "quotes": []
+ },
+ {
+  "kind": "open",
+  "title": "Search finds the answer, then the model counts one hop too far",
+  "caption": "With search, the model climbs the Mughal line to Babur, and a snippet names him. It then searches one more generation and answers with Babur's father.",
+  "effort": "low",
+  "id": "c33d74662266fc95",
+  "hops": 11,
+  "decade": 6,
+  "question": "Who is the father of the father of the father of the father of the father of the father of the father of the father of the father of the father of the father of Mirza Jahangir?",
+  "gold": [
+   "Babur"
+  ],
+  "nodes": [
+   [
+    "Mirza Jahangir",
+    54064,
+    "Q6874879"
+   ],
+   [
+    "Akbar Shah II",
+    749396,
+    "Q2091579"
+   ],
+   [
+    "Shah Alam II",
+    1327614,
+    "Q719449"
+   ],
+   [
+    "Alamgir II",
+    683543,
+    "Q732026"
+   ],
+   [
+    "Jahandar Shah",
+    886128,
+    "Q544182"
+   ],
+   [
+    "Bahadur Shah I",
+    1435430,
+    "Q544228"
+   ],
+   [
+    "Aurangzeb",
+    7980679,
+    "Q485547"
+   ],
+   [
+    "Shah Jahan",
+    6032678,
+    "Q83672"
+   ],
+   [
+    "Jahangir I",
+    5034151,
+    "Q83653"
+   ],
+   [
+    "Akbar",
+    7593548,
+    "Q8597"
+   ],
+   [
+    "Humayun",
+    2588723,
+    "Q486188"
+   ],
+   [
+    "Babur",
+    5097734,
+    "Q797848"
+   ]
+  ],
+  "model": "qwen_open",
+  "answer": "Umar Sheikh Mirza",
+  "searches": [
+   {
+    "query": "Mirza Jahangir genealogy father lineage",
+    "hits": []
+   },
+   {
+    "query": "Shah Alam II Mughal emperor father parent",
+    "hits": []
+   },
+   {
+    "query": "Babur Mughal emperor father",
+    "hits": [
+     {
+      "title": "Babur - Wikipedia",
+      "snippet": "Babur (Persian: ببر, Persian: [bɑː.βuɾ]; 14 February 1483 – 26 December 1530; born Zahīr ud-Dīn Muhammad) was the founder of the Mughal Empire in South Asia. He was a descendant of Timur and Genghis Khan through his father and mother, respectively. [4][5][6] He was also given the posthumous name of "
+     }
+    ]
+   },
+   {
+    "query": "Umar Sheikh Mirza father of Babur",
+    "hits": [
+     {
+      "title": "Umar Shaikh Mirza II - Wikipedia",
+      "snippet": "Umar Shaikh had two other wives and had three sons and five daughters from his wives. His eldest son was Babur Mirza from his wife Qutlugh Nigar Khanum. His sons from this other two wives were Jahangir Mirza II and Nasir Mirza. His eldest son Babur Mirza founded the Mughal Empire in 1526 and was the"
+     }
+    ]
+   }
+  ]
+ }
+]
