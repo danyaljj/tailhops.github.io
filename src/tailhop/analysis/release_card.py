@@ -1,4 +1,4 @@
-"""The TailHop dataset card, rendered from a release build's stats with no author or host detail."""
+"""The TailHop dataset card, rendered from a release build's stats."""
 
 from __future__ import annotations
 
@@ -216,5 +216,12 @@ CC BY 4.0. Built from Wikidata (CC0) and Wikimedia pageview dumps (CC0).
 
 ## Citation
 
-Anonymous submission; citation to follow.
+```bibtex
+@misc{{brownrigg2026tailhop,
+  title  = {{Can More Reasoning Overcome Long-Tail Knowledge Gaps?}},
+  author = {{Brownrigg, Matthew and Uzuno{{\\u{{g}}}}lu, Arda and Khashabi, Daniel}},
+  year   = {{2026}},
+  url    = {{https://huggingface.co/datasets/jhu-clsp/tailhop}}
+}}
+```
 """
