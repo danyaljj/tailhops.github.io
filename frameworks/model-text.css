@@ -1,0 +1,82 @@
+/* IBM Plex Mono, @fontsource/ibm-plex-mono 5.3.2, SIL OFL 1.1. */
+@font-face {
+  font-family:"IBM Plex Mono";
+  font-weight:400;
+  font-style:normal;
+  font-display:swap;
+  src:url("../fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family:"IBM Plex Mono";
+  font-weight:400;
+  font-style:normal;
+  font-display:swap;
+  src:url("../fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family:"IBM Plex Mono";
+  font-weight:600;
+  font-style:normal;
+  font-display:swap;
+  src:url("../fonts/ibm-plex-mono-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family:"IBM Plex Mono";
+  font-weight:600;
+  font-style:normal;
+  font-display:swap;
+  src:url("../fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family:"IBM Plex Mono";
+  font-weight:600;
+  font-style:italic;
+  font-display:swap;
+  src:url("../fonts/ibm-plex-mono-latin-600-italic.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+:root {
+  --font-code:Consolas,"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --model-size:calc(.9 * var(--body-size));
+}
+
+.question-template {font:400 var(--model-size)/1.55 var(--font-code)}
+
+/* Keep prose, effort labels, status marks and chart axes in the article face. */
+.movie-example p,
+#explore .th-qt,
+.failure-study .study-question,
+.th-card .qq {
+  font:600 var(--model-size)/1.55 var(--font-code);
+  letter-spacing:normal;
+  overflow-wrap:anywhere;
+}
+
+#explore :is(.pin-question,#rank-tip,.hop-question,.model-responses dd > span:not(.result-icon)),
+#explore .th-meta b,
+#explore .fact-chain li + li .hop-entity a,
+.failure-study :is(.failure-path,.failure-efforts) li b,
+.failure-study details :is(p,ol > li,blockquote),
+.th-card :is(.th-vs dd,.th-mini > span,.th-hops > div > span:last-child,blockquote) {
+  font-family:var(--font-code);
+  font-weight:400;
+  letter-spacing:normal;
+  overflow-wrap:anywhere;
+}
+
+#explore :is(.pin-question,#rank-tip) {font-size:.85rem;line-height:1.4}
+#explore :is(.model-responses dd > span:not(.result-icon),.fact-chain li + li .hop-entity a),
+.failure-study :is(.failure-path,.failure-efforts) li b,
+.failure-study details :is(p,ol > li,blockquote),
+.th-card :is(.th-vs dd,blockquote) {
+  font-size:var(--model-size);
+  line-height:1.55;
+}
+
+.th .th-code pre {font-family:var(--font-code)}
+.th-card .th-vs .th-mini {font-family:var(--font-display)}

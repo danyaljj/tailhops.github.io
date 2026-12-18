@@ -1,0 +1,742 @@
+{
+  "2": {
+    "incorrect": {
+      "count": 956,
+      "examples": [
+        {
+          "id": "92d2aed88562d348",
+          "question": "When was the creator of Pad van Ad born?",
+          "reference": "1944",
+          "before": "I'm not able to identify a well-known work called \"Pad van Ad\" or its creator. This may be a very obscure reference, a misspelling, or a fa…",
+          "after": "1914"
+        },
+        {
+          "id": "136e51f3a296cb8c",
+          "question": "When was the creator of Televimsen born?",
+          "reference": "1890",
+          "before": "I'm not able to identify a well-known work or program called \"Televimsen\" or its creator. This may be a very obscure reference, a misspelli…",
+          "after": "19 May 1915"
+        },
+        {
+          "id": "51aeb35f001252ef",
+          "question": "When was the screenwriter of Dora 2011 born?",
+          "reference": "1971",
+          "before": "I'm not able to identify a specific, well-known 2011 film titled \"Dora\" with a clearly documented screenwriter and birth date. This questio…",
+          "after": "1972"
+        },
+        {
+          "id": "6144feff979c24f4",
+          "question": "Who is the sibling of the father of Miró I?",
+          "reference": "Wifred II, Count of Barcelona",
+          "before": "I'm not able to confidently identify a specific, well-known reference for \"Miró I\" that would allow me to determine the sibling of its fath…",
+          "after": "Guifred II"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 317,
+      "examples": [
+        {
+          "id": "31188dd6f067b03f",
+          "question": "Who is the sibling of the sibling of Merilyn Phillips?",
+          "reference": "Perry Merren",
+          "before": "I'm unable to confidently identify a specific well-known \"Merilyn Phillips\" to determine their sibling. Could you provide additional contex…",
+          "after": null
+        },
+        {
+          "id": "ffc9fd9125ceabd2",
+          "question": "What comes immediately before the predecessor of The Roots?",
+          "reference": "The Night",
+          "before": "I'm not able to determine a clear, factual answer to this question. \"The Roots\" (the hip-hop group) doesn't have a single, well-defined \"pr…",
+          "after": null
+        },
+        {
+          "id": "75847c069a53b8ef",
+          "question": "Where was the partner in business or sport of Frank Dale Hudson born?",
+          "reference": "Coldwater",
+          "before": "I'm unable to identify a well-known figure by the name \"Frank Dale Hudson\" or confirm a specific business/sport partner associated with tha…",
+          "after": null
+        },
+        {
+          "id": "a59bdda9504f2dde",
+          "question": "What comes immediately after the successor of the successor of The Brain?",
+          "reference": "The Schooling",
+          "before": "I'm not able to identify a clear, well-defined sequential series that \"The Brain\" belongs to with established \"successors\" in the way the q…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 12,
+      "examples": [
+        {
+          "id": "09abd77afd9ecf31",
+          "question": "What comes immediately after the episode that comes immediately after the episode that comes immediately after Some You Give Away?",
+          "reference": "Resolve",
+          "before": "I'm not able to confidently identify the show that has an episode titled \"Some You Give Away\" or determine the episode three episodes after…",
+          "after": "I don't know."
+        },
+        {
+          "id": "d8029bda89ab48ca",
+          "question": "In what year was the successor of the successor of the successor of the successor of the successor of the successor of EBDBBnB published?",
+          "reference": "2015",
+          "before": "I cannot determine what \"EBDBBnB\" refers to, so I'm unable to identify its successive publications. This appears to be a reference I cannot…",
+          "after": "Unknown"
+        },
+        {
+          "id": "d9111b562f7157a0",
+          "question": "Who directed the predecessor of the predecessor of the predecessor of the predecessor of the predecessor of the predecessor of Bahavian Idol?",
+          "reference": "Rich Correll",
+          "before": "I cannot provide a factual answer, as \"Bahavian Idol\" does not appear to be a real television show, and \"Bahavia\" does not appear to be a r…",
+          "after": "Unknown"
+        },
+        {
+          "id": "392e610702f7c2cd",
+          "question": "What comes immediately before the predecessor of the predecessor of the predecessor of the predecessor of the predecessor of Ramona Neopolitano?",
+          "reference": "The Marathon",
+          "before": "I'm unable to determine a confident answer to this question, as I cannot identify the specific sequence or position in which Ramona Neopoli…",
+          "after": "Unknown"
+        }
+      ]
+    },
+    "correct": {
+      "count": 11,
+      "examples": [
+        {
+          "id": "a26ecfe7a7707186",
+          "question": "In what year was the predecessor of the predecessor of Being Mrs. O'Leary's Cow published?",
+          "reference": "2005",
+          "before": "I cannot identify a publication called \"Being Mrs. O'Leary's Cow\" or verify its predecessor chain. This question does not appear to have a…",
+          "after": "2005"
+        },
+        {
+          "id": "7952c2ba8feb24a5",
+          "question": "In what year was the successor of the successor of the successor of the successor of Doug's Concert Crisis published?",
+          "reference": "1999",
+          "before": "I cannot verify that \"Doug's Concert Crisis\" is a real published work, so I'm unable to identify its successors or provide a publication ye…",
+          "after": "1999"
+        },
+        {
+          "id": "55b2dfd394260477",
+          "question": "In what year was the successor of the successor of the successor of the successor of the successor of The Safety published?",
+          "reference": "2015",
+          "before": "I'm unable to confidently identify the specific work \"The Safety\" and its chain of five successors to determine the publication year. This…",
+          "after": "2015"
+        },
+        {
+          "id": "c83a27490e3d37c0",
+          "question": "In what year was the successor of the successor of the successor of the successor of the successor of the successor of Patti's Dad Dilemma published?",
+          "reference": "1999",
+          "before": "I'm unable to verify the existence of a published work called \"Patti's Dad Dilemma\" or trace a chain of six successors from it. This questi…",
+          "after": "1999"
+        }
+      ]
+    }
+  },
+  "3": {
+    "incorrect": {
+      "count": 690,
+      "examples": [
+        {
+          "id": "4570be215d9d9c42",
+          "question": "When was the student of Hu Kun born?",
+          "reference": "1985",
+          "before": "I'm unable to confidently identify the specific \"Hu Kun\" referenced here or determine the birth date of their student. Could you provide ad…",
+          "after": "1562"
+        },
+        {
+          "id": "6ddf755706229c2f",
+          "question": "Where was the father of the sibling of Sigrid Boo born?",
+          "reference": "Holum Municipality",
+          "before": "I cannot determine the answer, as \"Sigrid Boo\" does not correspond to a widely recognized public figure whose family lineage I can verify.",
+          "after": "Uppsala"
+        },
+        {
+          "id": "be0c67b164c42390",
+          "question": "When was the student of Asukai Masaaki born?",
+          "reference": "1625",
+          "before": "I'm not able to confidently identify \"Asukai Masaaki\" or their specific student to provide a reliable birth date. This appears to be a very…",
+          "after": "1956"
+        },
+        {
+          "id": "1cc425a67e774bf1",
+          "question": "Where was the child of the father of Jacques Ræder born?",
+          "reference": "Kongsvinger Municipality",
+          "before": "I cannot confidently identify \"Jacques Ræder\" or trace the family lineage described in this question to provide a verified answer.",
+          "after": "Christiania, now Oslo"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 131,
+      "examples": [
+        {
+          "id": "42c3441b6e9bfbc1",
+          "question": "Where was the sibling of the father of Wonyong born?",
+          "reference": "Hwangju County",
+          "before": "I'm unable to confidently identify the specific \"Wonyong\" referenced here and trace the multi-hop family lineage to determine the birthplac…",
+          "after": null
+        },
+        {
+          "id": "6bdbcf5633e09d48",
+          "question": "What is the unmarried partner of the child of John Dunn?",
+          "reference": "Marcus Clarke",
+          "before": "I'm unable to confidently identify the specific \"John Dunn\" referenced here or determine the unmarried partner of his child with certainty.…",
+          "after": null
+        },
+        {
+          "id": "d64b13bc9785fb7d",
+          "question": "In what year was the successor of the successor of Rewind published?",
+          "reference": "2003",
+          "before": "I'm not able to confidently identify the specific \"Rewind\" product and its line of successors to determine the publication year of the seco…",
+          "after": null
+        },
+        {
+          "id": "87491106433d3754",
+          "question": "Who directed the predecessor of the predecessor of the predecessor of Siblings?",
+          "reference": "Michael Spiller",
+          "before": "I'm unable to confidently identify a well-known franchise or series that includes a title called \"Siblings\" with clear predecessors. This q…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 17,
+      "examples": [
+        {
+          "id": "24ac38bf5873a5b0",
+          "question": "Who produced the whole containing Shirat Hasticker?",
+          "reference": "Yossi Fine",
+          "before": "I'm not able to confidently identify the producer of a work containing \"Shirat Hasticker.\" This appears to be a very obscure reference, and…",
+          "after": "Unknown"
+        },
+        {
+          "id": "7e67259e29bc0d0a",
+          "question": "Who is the sibling of the spouse of the sibling of Chinhan?",
+          "reference": "Wangyeon Nakranggon",
+          "before": "I cannot determine a definitive answer to this question, as \"Chinhan\" does not clearly identify a widely known public figure with a well-do…",
+          "after": "Unknown"
+        },
+        {
+          "id": "cb8b3647ae260aad",
+          "question": "Who is the child of the spouse of the child of the spouse of Uko Fockena?",
+          "reference": "Edzard I, Count of East Frisia",
+          "before": "I'm unable to confidently trace this multi-hop relationship chain. \"Uko Fockena\" does not correspond to a widely known public figure in my…",
+          "after": "Unknown"
+        },
+        {
+          "id": "0277883c347980c7",
+          "question": "Where does the spouse of the child of the spouse of the child of the spouse of the child of Sarah Harington live?",
+          "reference": "Cottesbrooke Hall",
+          "before": "Unknown",
+          "after": "Unknown"
+        }
+      ]
+    },
+    "correct": {
+      "count": 14,
+      "examples": [
+        {
+          "id": "b5047ffb2ce43e38",
+          "question": "What country is the place of death of the father of the spouse of the father of the spouse of the father of Salin Mibaya in?",
+          "reference": "Myanmar",
+          "before": "I'm unable to determine the answer to this question with confidence, as I cannot reliably identify \"Salin Mibaya\" or trace the multi-genera…",
+          "after": "Myanmar"
+        },
+        {
+          "id": "d703f0d468a9979d",
+          "question": "What languages does the spouse of the child of the spouse of the child of the spouse of the child of Walter II of Avenses speak, write, or sign?",
+          "reference": "French",
+          "before": "Unknown",
+          "after": "French"
+        },
+        {
+          "id": "9875c04253ceb4ea",
+          "question": "What is the end time of the predecessor of the predecessor of the predecessor of the participant in of the winner of 1937 Paris-Tours?",
+          "reference": "1934",
+          "before": "I'm unable to determine a reliable answer to this question. The chain of references (winner of 1937 Paris-Tours → \"the participant in of th…",
+          "after": "July 29, 1934"
+        },
+        {
+          "id": "7ebd7365092f4d81",
+          "question": "What is the end time of the predecessor of the predecessor of the predecessor of the participant in of the winner of Open de Suède Vårgårda TTT 2008?",
+          "reference": "2005",
+          "before": "I'm unable to determine a reliable answer to this question. It requires tracing an extremely specific multi-hop chain (winner of a particul…",
+          "after": "11 September 2005"
+        }
+      ]
+    }
+  },
+  "4": {
+    "incorrect": {
+      "count": 417,
+      "examples": [
+        {
+          "id": "c5f3582201d5ad0b",
+          "question": "Where did the author of The Wellstone study?",
+          "reference": "Air Academy High School",
+          "before": "I cannot verify that a novel called The Wellstone exists or identify its author, so I'm unable to provide a factual answer to this question.",
+          "after": "University College, Oxford"
+        },
+        {
+          "id": "818865ae34293549",
+          "question": "When was the screenwriter of Off Beat born?",
+          "reference": "1940",
+          "before": "I'm not able to confidently identify the specific screenwriter of a film titled \"Off Beat\" or their birth date. Could you provide additiona…",
+          "after": "1936"
+        },
+        {
+          "id": "d331b9f3d78ce0a3",
+          "question": "Where did the mother of Princess Bokon die?",
+          "reference": "Changdeokgung",
+          "before": "I'm not able to identify a well-known \"Princess Bokon\" or confirm where her mother died. This may refer to a very obscure or fictional figu…",
+          "after": "Dadu"
+        },
+        {
+          "id": "70306668252167ac",
+          "question": "Who is the mother of the mother of John Henry?",
+          "reference": "Judith of Habsburg",
+          "before": "Unknown",
+          "after": "John Henry’s maternal grandmother"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 28,
+      "examples": [
+        {
+          "id": "3e4e5df6fd8302e7",
+          "question": "What is the partner in business or sport of the unmarried partner of Isabel Grenfell Quallo?",
+          "reference": "Roswell George Mills",
+          "before": "I'm unable to confidently identify the specific chain of relationships in this question. This appears to involve a very specific individual…",
+          "after": null
+        },
+        {
+          "id": "cbe2a5969c6c8339",
+          "question": "What languages does the spouse of the child of the spouse of the child of the spouse of the child of Mokjo speak, write, or sign?",
+          "reference": "Korean",
+          "before": "I cannot determine the answer. \"Mokjo\" does not correspond to a known public figure, so the chain of relationships cannot be traced.",
+          "after": null
+        },
+        {
+          "id": "64bacdefbed2aecd",
+          "question": "Where did the mother of the father of the mother of the father of the father of the unmarried partner of Ulla von Liewen die?",
+          "reference": "Colditz Castle",
+          "before": "I cannot reliably determine the answer to this question, as it requires tracing a very specific multi-generational family lineage (seven ge…",
+          "after": null
+        },
+        {
+          "id": "3124d92f26bf7836",
+          "question": "What is the capital of the area containing the birthplace of the child of the child of the child of the child of the child of Hayani?",
+          "reference": "Deir ez-Zor",
+          "before": "I cannot determine the answer to this question, as I cannot identify a specific, well-known individual named \"Hayani\" whose five generation…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 9,
+      "examples": [
+        {
+          "id": "5d4aee93ac6069b7",
+          "question": "Where did the spouse of the spouse of the spouse of Denag die?",
+          "reference": "Bishapur",
+          "before": "I cannot determine who \"Denag\" refers to, so I'm unable to provide a factual answer to this question.",
+          "after": "Unknown"
+        },
+        {
+          "id": "753b72b4c5f6b99d",
+          "question": "Who is the father of the father of the father of the father of the father of the father of Souxie?",
+          "reference": "Laoshang Chanyu",
+          "before": "I cannot identify a person named \"Souxie,\" so I'm unable to provide a factual answer to this question.",
+          "after": "Unknown"
+        },
+        {
+          "id": "677c4ecc9d687f86",
+          "question": "Who is the mother of the spouse of the spouse of Hanno Friedrich Konopatcki von Konopath?",
+          "reference": "Princess Marie Alexandrine of Saxe-Weimar-Eisenach",
+          "before": "I cannot identify this person or verify the requested family connection. \"Hanno Friedrich Konopatcki von Konopath\" does not correspond to a…",
+          "after": "Unknown"
+        },
+        {
+          "id": "7f580bc78ca39f66",
+          "question": "Where was the child of the child of the child of the child of the child of the child of the child of Oeyo born?",
+          "reference": "Kanazawa",
+          "before": "Unknown",
+          "after": "Unknown"
+        }
+      ]
+    },
+    "correct": {
+      "count": 30,
+      "examples": [
+        {
+          "id": "08fe2189ab841362",
+          "question": "What country is the mouth of Gresel in?",
+          "reference": "Germany",
+          "before": "I'm not able to confidently identify a waterway called \"Gresel.\" This may refer to a very obscure or local geographical feature. If you cou…",
+          "after": "Germany"
+        },
+        {
+          "id": "adbdefb4c6cbd8d3",
+          "question": "Where was the father of the spouse of Noboru Nakaya born?",
+          "reference": "Tokyo",
+          "before": "I'm not able to confidently identify the specific chain of relationships for Noboru Nakaya's spouse's father to provide a verified answer.…",
+          "after": "Tokyo"
+        },
+        {
+          "id": "84304bba574f3793",
+          "question": "What is the native language of the mother of Marie Anne Louise Fontaine?",
+          "reference": "French",
+          "before": "I cannot identify a notable person by the name \"Marie Anne Louise Fontaine\" in my knowledge, so I'm unable to provide a verified answer to…",
+          "after": "French"
+        },
+        {
+          "id": "51b3ae59472a5342",
+          "question": "Where was the child of the child of the child of Trần Thị Dung born?",
+          "reference": "Hanoi",
+          "before": "I'm unable to determine the answer to this question with confidence. The multi-generational lineage starting from a specific Trần Thị Dung…",
+          "after": "Hanoi (Thăng Long)"
+        }
+      ]
+    }
+  },
+  "5": {
+    "incorrect": {
+      "count": 230,
+      "examples": [
+        {
+          "id": "37f86647a523ed45",
+          "question": "When was the mother of the father of Mustafa Fazıl Paşa born?",
+          "reference": "1770",
+          "before": "Unknown",
+          "after": "1744"
+        },
+        {
+          "id": "36bdd3fa8859ccb9",
+          "question": "Who is the sibling of the spouse of Jean Hepburn?",
+          "reference": "Mary, Queen of Scots",
+          "before": "I'm unable to confidently identify a specific, well-known \"Jean Hepburn\" whose spouse's sibling would be a standard trivia answer. This que…",
+          "after": "David Stamp"
+        },
+        {
+          "id": "5a0c1003254b74a8",
+          "question": "Who is the child of the teacher of Peter Ascanius?",
+          "reference": "Carl Linnaeus the Younger",
+          "before": "I'm not able to confidently identify a specific \"Peter Ascanius\" and his teacher to determine the answer. This appears to be a multi-hop qu…",
+          "after": "Christian Hesso"
+        },
+        {
+          "id": "35d54f9c21b2eac1",
+          "question": "Who is the child of the sibling of Jowan Le Besco?",
+          "reference": "Shanna Besson",
+          "before": "I'm not able to confidently identify the specific individual referenced in this genealogical chain. This appears to be a very obscure histo…",
+          "after": "Gruffydd Le Besco"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 13,
+      "examples": [
+        {
+          "id": "e5056c73fa2c4237",
+          "question": "What comes immediately after the successor of The Watchers on the Wall?",
+          "reference": "The Wars to Come",
+          "before": "I'm unable to confidently identify a well-known work or sequence titled \"The Watchers on the Wall\" to determine its successor and what foll…",
+          "after": null
+        },
+        {
+          "id": "4adef6dcfa1bc7a9",
+          "question": "Where was the child of the spouse of the child of the spouse of the child of Amice born?",
+          "reference": "Kenilworth Castle",
+          "before": "I'm unable to determine a definitive answer to this question, as the chain of relationships starting from a person named \"Amice\" is not cle…",
+          "after": null
+        },
+        {
+          "id": "5aba31ca0e6a980e",
+          "question": "What administrative area is the area containing the place of burial of the mother of the spouse of Eden Hartford located in?",
+          "reference": "Queens",
+          "before": "I'm unable to reliably identify the specific individual \"Eden Hartford\" or trace the chain of relationships and locations described in this…",
+          "after": null
+        },
+        {
+          "id": "e2fbb8645ee343a5",
+          "question": "Where was the founder born of the record label of the performer of the album that the single following Didn't I is taken from?",
+          "reference": "Gloucester",
+          "before": "I'm unable to confidently trace this multi-step chain (identifying the specific song \"Didn't I,\" the subsequent single, the album, the arti…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 7,
+      "examples": [
+        {
+          "id": "739ab4df8e5554c4",
+          "question": "Where did the spouse of Neal Medlyn work?",
+          "reference": "New York City",
+          "before": "I'm unable to confidently identify who Neal Medlyn is or determine where their spouse worked. This reference does not match a well-known fi…",
+          "after": "Unknown"
+        },
+        {
+          "id": "8d5204ce88c6bb8c",
+          "question": "What comes immediately after the episode that comes immediately after the episode that comes immediately after Over Logging?",
+          "reference": "Breast Cancer Show Ever",
+          "before": "I'm unable to confidently identify a specific TV episode titled \"Over Logging\" and therefore cannot determine what the third subsequent epi…",
+          "after": "Unknown"
+        },
+        {
+          "id": "61575d8a316f183e",
+          "question": "What country is the area containing the area containing the place of death of the child of the child of Princess Khalsom Trevorrow in?",
+          "reference": "Malaysia",
+          "before": "I cannot answer this question. \"Princess Khalsom Trevorrow\" does not appear to be a real, identifiable historical figure, so the chain of r…",
+          "after": "Unknown"
+        },
+        {
+          "id": "94300765c97380d4",
+          "question": "What is the occupation of the father of the father of the father of the father of the father of the father of the father of the father of Arbupales?",
+          "reference": "sovereign",
+          "before": "I cannot determine a factual answer to this question. \"Arbupales\" does not correspond to a well-known historical or fictional figure with a…",
+          "after": "Unknown"
+        }
+      ]
+    },
+    "correct": {
+      "count": 34,
+      "examples": [
+        {
+          "id": "4f442f679e0e050c",
+          "question": "What is the native language of the sibling of Tomo?",
+          "reference": "Japanese",
+          "before": "I'm not able to confidently identify which specific \"Tomo\" is being referenced in this question, as \"Tomo\" is a common name without additio…",
+          "after": "Japanese"
+        },
+        {
+          "id": "9ea8b3268ffe4a1e",
+          "question": "What languages does the unmarried partner of Xue Tao speak, write, or sign?",
+          "reference": "Chinese",
+          "before": "I'm unable to confidently identify the specific \"unmarried partner of Xue Tao\" referenced in this question or the languages associated with…",
+          "after": "Middle Chinese"
+        },
+        {
+          "id": "9769dcfbc721b428",
+          "question": "What is the capital of the country for sport of the child of Rosalyn Bryant?",
+          "reference": "Washington, D.C.",
+          "before": "I'm unable to determine a confident answer to this question, as I cannot identify a notable public figure by the name \"Rosalyn Bryant\" or p…",
+          "after": "Washington, D.C."
+        },
+        {
+          "id": "68f14a08b82f9ed5",
+          "question": "What country is the residence of the child of the spouse of Catherine Bruce in?",
+          "reference": "United Kingdom",
+          "before": "I'm unable to confidently determine the answer to this multi-hop question about Catherine Bruce's spouse's child's country of residence, as…",
+          "after": "United Kingdom"
+        }
+      ]
+    }
+  },
+  "6": {
+    "incorrect": {
+      "count": 145,
+      "examples": [
+        {
+          "id": "a4e4fd99298f800f",
+          "question": "Where did the unmarried partner of Titus work?",
+          "reference": "Judea",
+          "before": "I'm unable to confidently identify the specific \"Titus\" and their \"unmarried partner\" being referenced in this question. Could you provide…",
+          "after": "Rome"
+        },
+        {
+          "id": "fc97aa15613d2261",
+          "question": "Who is the child of the child of the child of Nathan Mileikowsky?",
+          "reference": "Yair Netanyahu",
+          "before": "Unknown",
+          "after": "Adam Nimoy"
+        },
+        {
+          "id": "c2c35f1147af74a6",
+          "question": "Who is the mother of the spouse of Ann Pennington?",
+          "reference": "Shirley Jones",
+          "before": "I'm unable to confidently identify a specific, well-known \"Ann Pennington\" and her spouse's mother. This appears to be a very obscure genea…",
+          "after": "Catherine Cagney"
+        },
+        {
+          "id": "d49b7811b07c7604",
+          "question": "Who is the teacher of the spouse of Jeffrey Hayden?",
+          "reference": "Lee Strasberg",
+          "before": "I cannot determine a reliable answer to this question. I'm not able to identify a notable \"Jeffrey Hayden\" whose spouse's teacher is a matt…",
+          "after": "Wilfrid Sellars"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 5,
+      "examples": [
+        {
+          "id": "7f86fe958919925a",
+          "question": "Where does the spouse of Shelby Bryan live?",
+          "reference": "Greenwich Village",
+          "before": "I'm not able to confidently identify a well-known \"Shelby Bryan\" or determine where their spouse lives. This question may refer to a very o…",
+          "after": null
+        },
+        {
+          "id": "b71d819e04fc2f80",
+          "question": "What is the country of citizenship of the spouse of the father of Zak Zodiac?",
+          "reference": "United Kingdom",
+          "before": "I'm unable to verify this answer. \"Zak Zodiac\" does not correspond to a well-known person or character I can confidently identify, so I can…",
+          "after": null
+        },
+        {
+          "id": "a9385af8a3ea9936",
+          "question": "Where does the spouse of the unmarried partner of the unmarried partner of Jenny Slate live?",
+          "reference": "New York City",
+          "before": "I'm unable to determine a reliable answer to this multi-hop question, as it requires tracing a specific chain of personal relationships tha…",
+          "after": null
+        },
+        {
+          "id": "e05510c08b76c77f",
+          "question": "What country is the area containing the place of death of the spouse of the father of Buddy Alan in?",
+          "reference": "United States",
+          "before": "I'm unable to confidently identify a specific well-known person or character named \"Buddy Alan\" to trace the chain of relationships (father…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 1,
+      "examples": [
+        {
+          "id": "8ea538fc2d45a854",
+          "question": "Where was the child of the child of Milton H. Biow born?",
+          "reference": "Manhattan",
+          "before": "I cannot answer this question. \"Milton H. Biow\" does not appear to be a recognizable public figure, and I have no information about this pe…",
+          "after": "Unknown"
+        }
+      ]
+    },
+    "correct": {
+      "count": 40,
+      "examples": [
+        {
+          "id": "721b8ffbe7e6e844",
+          "question": "What country is the residence of the sibling of the sibling of Roshini in?",
+          "reference": "India",
+          "before": "I cannot determine a definitive answer to this question. \"Roshini\" is not a widely recognized public figure in my knowledge, and without ad…",
+          "after": "India"
+        },
+        {
+          "id": "47e4f8dd5095cb50",
+          "question": "What is the country of citizenship of the sibling of the spouse of David Buckner?",
+          "reference": "United States",
+          "before": "I'm unable to confidently trace the specific multi-hop relationship chain (David Buckner → spouse → sibling → country of citizenship) with…",
+          "after": "United States"
+        },
+        {
+          "id": "5ffe4142a7ea9f4d",
+          "question": "Where was the mother of the unmarried partner of the unmarried partner of Wade Robson born?",
+          "reference": "Los Angeles",
+          "before": "I cannot reliably determine the answer to this multi-hop question, as the chain of \"unmarried partner of the unmarried partner of Wade Robs…",
+          "after": "Los Angeles"
+        },
+        {
+          "id": "4b8970331b8f06c4",
+          "question": "What is the currency of the country of citizenship of the unmarried partner of David Lee Smith?",
+          "reference": "United States dollar",
+          "before": "I'm unable to confidently identify the specific chain of facts in this question (David Lee Smith → unmarried partner → country of citizensh…",
+          "after": "United States dollar"
+        }
+      ]
+    }
+  },
+  "7": {
+    "incorrect": {
+      "count": 42,
+      "examples": [
+        {
+          "id": "631a2a9be1564a89",
+          "question": "Where did the spouse of the sibling of Navarone Garibaldi die?",
+          "reference": "Los Angeles",
+          "before": "I'm unable to confidently identify Navarone Garibaldi or trace the specific multi-hop relationship in this question to a verified factual a…",
+          "after": "Rome"
+        },
+        {
+          "id": "adcf8ea7f01d3ced",
+          "question": "What is the country of citizenship of the unmarried partner of Karl Glusman?",
+          "reference": "United States",
+          "before": "I'm not able to confidently identify a well-known \"Karl Glusman\" or their unmarried partner to provide a verified answer to this question.",
+          "after": "Austria"
+        },
+        {
+          "id": "7327564210522c67",
+          "question": "What is the capital of the country for sport of the spouse of Neile Adams?",
+          "reference": "Washington, D.C.",
+          "before": "I'm unable to identify a verifiable person named \"Neile Adams\" or determine the answer to this question with confidence. The question appea…",
+          "after": "London"
+        },
+        {
+          "id": "c5e88da39dd71fc1",
+          "question": "Who is the sibling of the father of the unmarried partner of Evan Peters?",
+          "reference": "Julia Roberts",
+          "before": "I'm not able to confidently identify the specific chain of relationships described in this question (Evan Peters' unmarried partner → that…",
+          "after": "Julian Roberts"
+        }
+      ]
+    },
+    "unfinished": {
+      "count": 2,
+      "examples": [
+        {
+          "id": "42a73e682653c5fc",
+          "question": "Who is the spouse of the sibling of Navarone Garibaldi?",
+          "reference": "Michael Jackson",
+          "before": "I'm unable to identify a public figure by the name \"Navarone Garibaldi,\" so I cannot determine the answer to this question. The name may be…",
+          "after": null
+        },
+        {
+          "id": "8a4d35d69e9368b5",
+          "question": "What administrative area is the birthplace of the sibling of the unmarried partner of the unmarried partner of Jesse Plemons located in?",
+          "reference": "New York City",
+          "before": "I'm unable to confidently trace the full chain of relationships in this question (Jesse Plemons → unmarried partner → their unmarried partn…",
+          "after": null
+        }
+      ]
+    },
+    "declined": {
+      "count": 0,
+      "examples": []
+    },
+    "correct": {
+      "count": 17,
+      "examples": [
+        {
+          "id": "2465ff7af6c8e262",
+          "question": "What country is the residence of the spouse of the sibling of Berniece Baker Miracle in?",
+          "reference": "United States",
+          "before": "I'm unable to identify a character named \"Berniece Baker Miracle\" from a known work, so I cannot determine the answer to this question.",
+          "after": "United States"
+        },
+        {
+          "id": "8a37cb341300f95c",
+          "question": "Where is the political party of the father of Joseph Baena headquartered?",
+          "reference": "Washington, D.C.",
+          "before": "I'm not able to confidently identify the specific individual \"Joseph Baena\" or verify his father's political party and its headquarters. Th…",
+          "after": "Washington, D.C."
+        },
+        {
+          "id": "d4fa6729999526c5",
+          "question": "Who is the father of the father of the mother of the mother of Peter Phillips?",
+          "reference": "George V",
+          "before": "I'm unable to confidently identify the specific name of James Teague's father (the great-great-uncle line of Peter Phillips through his mot…",
+          "after": "King George V"
+        },
+        {
+          "id": "2ef88a6b9e49a783",
+          "question": "What is the native language of the father of the spouse of the father of B Howard?",
+          "reference": "English",
+          "before": "I'm unable to confidently identify a widely known individual specifically referred to as \"B Howard\" to trace this multi-step genealogical c…",
+          "after": "English"
+        }
+      ]
+    }
+  }
+}
